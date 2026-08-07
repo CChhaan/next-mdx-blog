@@ -1,0 +1,136 @@
+﻿/*
+ * theme.css 鈥斺€?璁捐浠ょ墝锛坉esign tokens锛? * =====================================================
+ * 杩欓噷闆嗕腑瀹氫箟浜嗐€屾崲鑲ゃ€嶆墍闇€鐨勬墍鏈?CSS 鍙橀噺锛? *   棰滆壊锛堟祬鑹?/ 娣辫壊涓ゅ锛夈€佸瓧浣撱€佸渾瑙掋€侀槾褰便€侀棿璺濄€? * 鎯虫洿鎹㈡暣濂椾富棰橀鏍硷紝鍙敼鏈枃浠跺嵆鍙紝鏃犻渶鏀瑰姩缁勪欢浠ｇ爜銆? *
+ * 鍛藉悕绾﹀畾锛? *   --background / --foreground 锛氶〉闈㈠簳鑹?/ 姝ｆ枃鍓嶆櫙鑹? *   --muted-*                 锛氬急鍖栫殑娆¤鑹? *   --primary / --accent      锛氬搧鐗屼富鑹蹭笌娓愬彉寮鸿皟鑹? *   --card-*                  锛氬崱鐗囬鑹蹭笌鎻忚竟
+ *   --border / --ring         锛氳竟妗嗕笌鑱氱劍鍏夊湀
+ *   --radius                  锛氬熀纭€鍦嗚
+ *   --shadow-*                锛氶槾褰? */
+
+/* ---------- 娴呰壊涓婚锛堥粯璁わ級 ---------- */
+:root {
+  /* 鍩虹鑹?*/
+  --background: hsl(0 0% 100%);
+  --foreground: hsl(0 0% 9%);
+
+  --muted: hsl(240 5% 96%);
+  --muted-foreground: hsl(240 4% 46%);
+
+  --card: hsl(0 0% 100%);
+  --card-foreground: hsl(240 10% 4%);
+  --card-border: hsl(240 6% 90%);
+
+  --popover: hsl(0 0% 100%);
+  --popover-foreground: hsl(240 10% 4%);
+
+  /* 鍝佺墝寮鸿皟鑹诧紙淇敼杩欎簺鍗冲彲鎹富棰樿壊锛?*/
+  --primary: hsl(152 38% 30%);
+  --primary-foreground: hsl(0 0% 100%);
+
+  --accent: hsl(28 45% 45%);
+  --accent-2: hsl(38 70% 48%);
+  --accent-foreground: hsl(0 0% 100%);
+
+  --warning: hsl(38 92% 50%);
+  --danger: hsl(0 72% 51%);
+
+  /* 棣栭〉 banner锛堥粯璁ょ伆搴曪紝閰嶅浘鐗囧悗鍙瑕嗙洊锛?*/
+  --banner-bg: hsl(240 6% 94%);
+  --banner-foreground: hsl(240 10% 30%);
+
+  /* 杈规涓庡厜鍦?*/
+  --border: hsl(240 6% 90%);
+  --ring: hsl(152 38% 30%);
+
+  /* 鍩虹鍦嗚锛坰m/md/lg/xl 鍦?@theme 涓慨楗颁负 0.3rem锛屾爣绛?Badge 鐢?rounded-full 淇濇寔鑽父鐘讹級 */
+  --radius: 0.3rem;
+
+  /* 闃村奖婧愬彉閲忥紙鏄犲皠瑙?@theme inline锛?*/
+  --c-shadow-sm: 0 1px 2px hsl(240 10% 4% / 0.04);
+  --c-shadow-md: 0 4px 12px hsl(240 10% 4% / 0.08);
+  --c-shadow-lg: 0 12px 32px hsl(240 10% 4% / 0.12);
+
+  /* 鍐呭瀹瑰櫒瀹藉害 */
+  --container: 64rem;
+  --container-narrow: 42rem;
+}
+
+/* ---------- 娣辫壊涓婚锛?dark 浣滅敤鍩燂級 ---------- */
+.dark {
+  --background: hsl(240 10% 5%);
+  --foreground: hsl(0 0% 96%);
+
+  --muted: hsl(240 6% 12%);
+  --muted-foreground: hsl(240 5% 60%);
+
+  --card: hsl(240 8% 8%);
+  --card-foreground: hsl(0 0% 96%);
+  --card-border: hsl(240 6% 16%);
+
+  --popover: hsl(240 10% 7%);
+  --popover-foreground: hsl(0 0% 96%);
+
+  --primary: hsl(152 38% 62%);
+  --primary-foreground: hsl(152 45% 12%);
+
+  --accent: hsl(28 50% 60%);
+  --accent-2: hsl(38 75% 62%);
+  --accent-foreground: hsl(0 0% 100%);
+
+  --warning: hsl(42 92% 56%);
+  --danger: hsl(0 72% 62%);
+
+  --banner-bg: hsl(240 6% 12%);
+  --banner-foreground: hsl(240 5% 72%);
+
+  --border: hsl(240 6% 16%);
+  --ring: hsl(152 38% 62%);
+
+  --c-shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.3);
+  --c-shadow-md: 0 4px 12px hsl(0 0% 0% / 0.4);
+  --c-shadow-lg: 0 12px 32px hsl(0 0% 0% / 0.5);
+}
+
+/* ---------- 鎶?token 鏄犲皠缁?Tailwind 宸ュ叿绫?---------- */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-card-border: var(--card-border);
+
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --color-banner-bg: var(--banner-bg);
+  --color-banner-foreground: var(--banner-foreground);
+
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+
+  --radius-sm: 0.3rem;
+  --radius-md: 0.3rem;
+  --radius-lg: 0.3rem;
+  --radius-xl: 0.3rem;
+  --radius-full: 9999px;
+
+  --shadow-sm: var(--c-shadow-sm);
+  --shadow-md: var(--c-shadow-md);
+  --shadow-lg: var(--c-shadow-lg);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}

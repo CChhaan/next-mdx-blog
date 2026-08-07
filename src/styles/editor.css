@@ -1,0 +1,49 @@
+/*
+ * editor.css —— MDXEditor 外观微调
+ * 让它使用本站的设计令牌，而不是默认的蓝紫。
+ */
+
+.mdxeditor {
+  border-radius: calc(var(--radius) - 0.25rem);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.mdxeditor .mdxeditor-toolbar {
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.mdxeditor [role="toolbar"] button,
+.mdxeditor .mdxeditor-toolbar-root {
+  color: var(--foreground);
+}
+
+.mdxeditor .select-trigger,
+.mdxeditor button.rdx-toolbar-button {
+  color: var(--foreground);
+}
+
+.mdxeditor .contentEditable,
+.mdxeditor [class*="contentEditable"] {
+  color: var(--foreground);
+  min-height: 320px;
+  padding: 0.75rem 1rem;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.mdxeditor .contentEditable a,
+.mdxeditor [class*="contentEditable"] a {
+  color: var(--primary);
+}
+
+.mdxeditor .mdxeditor-focus-ring:focus {
+  outline: none;
+}
+
+.popup-container,
+.mdxeditor .popup-container {
+  z-index: 90;
+}

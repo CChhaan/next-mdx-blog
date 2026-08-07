@@ -1,0 +1,52 @@
+@import "tailwindcss";
+@import "@mdxeditor/editor/style.css";
+@import "../styles/theme.css";
+@import "../styles/markdown.css";
+@import "../styles/editor.css";
+@import "../styles/custom.css";
+
+:root {
+  color-scheme: light dark;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+/* 内容容器：宽度与内边距走 token */
+.container-blog {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--container);
+  padding-inline: 1rem;
+}
+@media (min-width: 640px) {
+  .container-blog {
+    padding-inline: 1.5rem;
+  }
+}
+
+/* 渐变强调标题（品牌点缀，走 token） */
+.gradient-text {
+  background-image: linear-gradient(
+    120deg,
+    var(--primary),
+    var(--accent) 50%,
+    var(--accent-2)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

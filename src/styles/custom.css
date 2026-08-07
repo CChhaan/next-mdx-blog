@@ -1,0 +1,55 @@
+/*
+ * custom.css —— 自定义皮肤层（Custom Skin）
+ * =====================================================
+ * 这一层是"只改 CSS、不动任何 HTML"的自由定制区。
+ * 拥有最高的加载优先级（在 theme.css / markdown.css / editor.css 之后），
+ * 因此任何规则都能盖过现有样式，包括 Tailwind 工具类。
+ *
+ * ・用法：在这里直接写普通 CSS 即可，改动会热更新即时生效。
+ * ・想整体换风格：覆盖 theme.css 的 CSS 变量（:root / .dark 两套）。
+ * ・想要特效/动画：给任意元素或类名写规则、@keyframes 等。
+ *
+ * ── 回到默认 ────────────────────────────────────
+ * 把本文件内容清空即可；如需彻底还原：git checkout src/styles/custom.css
+ */
+
+/* ================= 常用 CSS 变量（覆盖默认主题） ================
+:root {
+  --primary: hsl(220 60% 40%);
+  --accent: hsl(15 70% 50%);
+  --radius: 0.5rem;
+}
+.dark {
+  --primary: hsl(220 60% 65%);
+}
+*/
+
+/* ================= 示例：自定义滚动条 =================
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+*/
+
+/* ================= 示例：目录链接悬停平滑 =================
+.toc-sidebar a { transition: transform 0.15s ease; }
+.toc-sidebar a:hover { transform: translateX(2px); }
+*/
+
+/* ================= 示例：卡片 hover 上浮 + 阴影 =================
+.post-card { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+.post-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+*/
+
+/* ================= 示例：标题渐变动画 =================
+@keyframes gradient-pan { 0% { background-position: 0% 50%; } 100% { background-position: 100% 50%; } }
+.gradient-title {
+  background: linear-gradient(90deg, var(--primary), var(--accent), var(--accent-2));
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradient-pan 4s linear infinite;
+}
+*/
+
+/* ================= 你的自定义代码从这里开始（删掉注释即可） ================= */
