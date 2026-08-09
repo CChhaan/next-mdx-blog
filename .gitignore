@@ -36,6 +36,12 @@ prod.log
 .env*
 !.env.example
 
+# 内容与站点数据（只在本地，不提交；部署后用 db:seed 导入 Turso）
+/content/
+/config/site.settings.json
+/blog.db
+/data/
+
 # 本地上传的 banner 图片（保留占位说明，不提交二进制）
 /public/banner/
 

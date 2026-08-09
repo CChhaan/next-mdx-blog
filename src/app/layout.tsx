@@ -28,8 +28,8 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
-  const settings = getResolvedSettings();
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const settings = await getResolvedSettings();
   const preset = getThemePreset(settings.themePreset);
 
   return (

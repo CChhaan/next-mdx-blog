@@ -9,10 +9,23 @@ export default async function AdminMgmtLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const [notes, summaries, works, statuses] = await Promise.all([
+    getPosts("notes"),
+    getPosts("summaries"),
+    getPosts("works"),
+    getPosts("statuses"),
+  ]);
   const items = ADMIN_TABS.map((type) => ({
     href: `/admin/${type}`,
     label: TYPE_LABELS[type],
-    count: getPosts(type).length,
+    count:
+      type === "notes"
+        ? notes.length
+        : type === "summaries"
+          ? summaries.length
+          : type === "works"
+            ? works.length
+            : statuses.length,
   }));
 
   return (

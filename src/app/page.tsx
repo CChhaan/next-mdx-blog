@@ -6,11 +6,16 @@ import { Banner } from "@/components/banner";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const settings = getResolvedSettings();
-  const recent = getAllPosts().slice(0, 6);
-  const categories = getCategories().slice(0, 8);
-  const tags = getTags().slice(0, 12);
+export default async function HomePage() {
+  const settings = await getResolvedSettings();
+  const [recent, categories, tags] = await Promise.all([
+    getAllPosts(),
+    getCategories(),
+    getTags(),
+  ]);
+  const recentPosts = recent.slice(0, 6);
+  const topCategories = categories.slice(0, 8);
+  const topTags = tags.slice(0, 12);
 
   return (
     <div>
@@ -31,13 +36,13 @@ export default function HomePage() {
           </Link>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          {recent.map((post) => (
+          {recentPosts.map((post) => (
             <PostCard key={`${post.type}-${post.slug}`} post={post} />
           ))}
         </div>
       </section>
 
-      {categories.length > 0 && (
+      {topCategories.length > 0 && (
         <section className="container-blog pb-10">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-xl font-semibold">分类</h2>
@@ -49,7 +54,7 @@ export default function HomePage() {
             </Link>
           </div>
           <div className="flex flex-wrap gap-2">
-            {categories.map((c) => (
+            {topCategories.map((c) => (
               <Link
                 key={c.name}
                 href={`/category/${encodeSegment(c.name)}`}
@@ -65,7 +70,7 @@ export default function HomePage() {
         </section>
       )}
 
-      {tags.length > 0 && (
+      {topTags.length > 0 && (
         <section className="container-blog pb-16">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-xl font-semibold">标签</h2>
@@ -77,7 +82,7 @@ export default function HomePage() {
             </Link>
           </div>
           <div className="flex flex-wrap gap-2">
-            {tags.map((t) => (
+            {topTags.map((t) => (
               <Link
                 key={t.name}
                 href={`/tags/${encodeSegment(t.name)}`}

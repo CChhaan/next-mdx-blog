@@ -28,7 +28,7 @@ export default async function AdminEditPage({ searchParams }: Props) {
 
   if (slug) {
     const decoded = decodeSegment(slug);
-    const post = getPost(validType, decoded);
+    const post = await getPost(validType, decoded);
     if (post) {
       initialFrontmatter = post.frontmatter;
       initialContent = post.content;

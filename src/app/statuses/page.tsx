@@ -12,9 +12,9 @@ export const metadata: Metadata = {
   title: "说说",
 };
 
-export default function StatusesPage() {
-  const { sections } = getResolvedSettings();
-  const posts = getPosts("statuses");
+export default async function StatusesPage() {
+  const { sections } = await getResolvedSettings();
+  const posts = await getPosts("statuses");
 
   return (
     <div className="container-blog max-w-[var(--container-narrow)] py-10">
@@ -66,7 +66,7 @@ export default function StatusesPage() {
         </ol>
       ) : (
         <p className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">
-          还没有内容，去 content/statuses 下添加一篇短说说吧。
+          还没有内容，去后台管理（右上角齿轮）添加一条说说吧。
         </p>
       )}
     </div>

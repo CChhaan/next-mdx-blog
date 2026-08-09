@@ -1,0 +1,239 @@
+import "server-only";
+import { createClient, type Client } from "@libsql/client";
+
+/**
+ * Turso / libsql 数据层（内容 + 设置 + Banner 文件的唯一数据源）
+ * =====================================================
+ * 本地开发：DATABASE_URL 留空时用 file:blog.db（本地 SQLite 文件，零配置）。
+ * 生产（Vercel）：DATABASE_URL=libsql://xxx.turso.io + DATABASE_AUTH_TOKEN。
+ * 所有函数均为异步；调用方页面已是 force-dynamic，请求期查询即可。
+ */
+
+let client: Client | null = null;
+
+function getDb(): Client {
+  if (!client) {
+    client = createClient({
+      url: process.env.DATABASE_URL ?? "file:blog.db",
+      authToken: process.env.DATABASE_AUTH_TOKEN,
+    });
+  }
+  return client;
+}
+
+let schemaReady: Promise<void> | null = null;
+
+/** 建表（幂等，进程内只执行一次） */
+export function ensureSchema(): Promise<void> {
+  if (!schemaReady) {
+    schemaReady = getDb()
+      .executeMultiple(
+        `
+        CREATE TABLE IF NOT EXISTS posts (
+          type        TEXT NOT NULL,
+          slug        TEXT NOT NULL,
+          title       TEXT NOT NULL,
+          date        TEXT NOT NULL,
+          category    TEXT,
+          tags        TEXT,
+          summary     TEXT,
+          cover       TEXT,
+          draft       INTEGER NOT NULL DEFAULT 0,
+          content     TEXT NOT NULL,
+          raw         TEXT NOT NULL,
+          updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (type, slug)
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+          id   INTEGER PRIMARY KEY CHECK (id = 1),
+          data TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS files (
+          key  TEXT PRIMARY KEY,
+          mime TEXT NOT NULL,
+          data BLOB NOT NULL
+        );
+        `
+      )
+      .then(() => undefined);
+  }
+  return schemaReady;
+}
+
+// ---------- 内容 posts ----------
+
+export type PostRow = {
+  type: string;
+  slug: string;
+  title: string;
+  date: string;
+  category: string | null;
+  tags: string | null;
+  summary: string | null;
+  cover: string | null;
+  draft: number;
+  content: string;
+  raw: string;
+};
+
+function mapRow(r: Record<string, unknown>): PostRow {
+  return {
+    type: String(r.type),
+    slug: String(r.slug),
+    title: String(r.title),
+    date: String(r.date),
+    category: r.category == null ? null : String(r.category),
+    tags: r.tags == null ? null : String(r.tags),
+    summary: r.summary == null ? null : String(r.summary),
+    cover: r.cover == null ? null : String(r.cover),
+    draft: Number(r.draft),
+    content: String(r.content),
+    raw: String(r.raw),
+  };
+}
+
+export async function listPosts(type: string): Promise<PostRow[]> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT * FROM posts WHERE type = ? AND draft = 0 ORDER BY date DESC",
+    args: [type],
+  });
+  return rs.rows.map((r) => mapRow(r as Record<string, unknown>));
+}
+
+export async function listAllPosts(): Promise<PostRow[]> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT * FROM posts WHERE draft = 0 ORDER BY date DESC",
+  });
+  return rs.rows.map((r) => mapRow(r as Record<string, unknown>));
+}
+
+export async function listAllPostsIncludingDrafts(type: string): Promise<PostRow[]> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT * FROM posts WHERE type = ? ORDER BY date DESC",
+    args: [type],
+  });
+  return rs.rows.map((r) => mapRow(r as Record<string, unknown>));
+}
+
+export async function getPostRow(type: string, slug: string): Promise<PostRow | undefined> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT * FROM posts WHERE type = ? AND slug = ? LIMIT 1",
+    args: [type, slug],
+  });
+  const row = rs.rows[0];
+  return row ? mapRow(row as Record<string, unknown>) : undefined;
+}
+
+export async function upsertPost(
+  type: string,
+  slug: string,
+  fields: {
+    title: string;
+    date: string;
+    category?: string;
+    tags?: string[];
+    summary?: string;
+    cover?: string;
+    draft: boolean;
+    content: string;
+    raw: string;
+  }
+): Promise<void> {
+  await ensureSchema();
+  await getDb().execute({
+    sql: `
+      INSERT INTO posts (type, slug, title, date, category, tags, summary, cover, draft, content, raw, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(type, slug) DO UPDATE SET
+        title = excluded.title,
+        date = excluded.date,
+        category = excluded.category,
+        tags = excluded.tags,
+        summary = excluded.summary,
+        cover = excluded.cover,
+        draft = excluded.draft,
+        content = excluded.content,
+        raw = excluded.raw,
+        updated_at = datetime('now')
+    `,
+    args: [
+      type,
+      slug,
+      fields.title,
+      fields.date,
+      fields.category ?? null,
+      fields.tags && fields.tags.length > 0 ? JSON.stringify(fields.tags) : null,
+      fields.summary ?? null,
+      fields.cover ?? null,
+      fields.draft ? 1 : 0,
+      fields.content,
+      fields.raw,
+    ],
+  });
+}
+
+export async function deletePostRow(type: string, slug: string): Promise<boolean> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "DELETE FROM posts WHERE type = ? AND slug = ?",
+    args: [type, slug],
+  });
+  return Number(rs.rowsAffected) > 0;
+}
+
+// ---------- 设置 settings ----------
+
+export async function getSettingsData(): Promise<string | undefined> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT data FROM settings WHERE id = 1 LIMIT 1",
+  });
+  const row = rs.rows[0];
+  return row ? String(row.data) : undefined;
+}
+
+export async function saveSettingsData(data: string): Promise<void> {
+  await ensureSchema();
+  await getDb().execute({
+    sql: `
+      INSERT INTO settings (id, data) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET data = excluded.data
+    `,
+    args: [data],
+  });
+}
+
+// ---------- 文件 files（Banner 等） ----------
+
+export async function saveFile(key: string, mime: string, data: Uint8Array): Promise<void> {
+  await ensureSchema();
+  await getDb().execute({
+    sql: `
+      INSERT INTO files (key, mime, data) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET mime = excluded.mime, data = excluded.data
+    `,
+    args: [key, mime, data as unknown as ArrayBuffer],
+  });
+}
+
+export async function getFile(
+  key: string
+): Promise<{ mime: string; data: Uint8Array<ArrayBuffer> } | undefined> {
+  await ensureSchema();
+  const rs = await getDb().execute({
+    sql: "SELECT mime, data FROM files WHERE key = ? LIMIT 1",
+    args: [key],
+  });
+  const row = rs.rows[0];
+  if (!row) return undefined;
+  return {
+    mime: String(row.mime),
+    data: new Uint8Array(row.data as unknown as ArrayBuffer),
+  };
+}

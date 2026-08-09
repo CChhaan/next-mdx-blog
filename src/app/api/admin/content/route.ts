@@ -61,9 +61,9 @@ export async function POST(req: Request) {
 
     // 若 slug 变更，删除旧文件
     if (originalSlug !== slug) {
-      deletePost(type, originalSlug);
+      await deletePost(type, originalSlug);
     }
-    writePost(type, slug, frontmatter, body.content ?? "");
+    await writePost(type, slug, frontmatter, body.content ?? "");
 
     return NextResponse.json({ ok: true, type, slug });
   } catch (e) {
@@ -85,7 +85,7 @@ export async function DELETE(req: Request) {
   try {
     const normalizedType = assertValidType(type);
     const normalizedSlug = sanitizeSlug(slug);
-    const deleted = deletePost(normalizedType, normalizedSlug);
+    const deleted = await deletePost(normalizedType, normalizedSlug);
     if (!deleted) {
       return NextResponse.json({ ok: false, error: "内容不存在" }, { status: 404 });
     }

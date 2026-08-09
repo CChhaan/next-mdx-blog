@@ -2,12 +2,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { decodeSegment, getPostsByTag, getTags } from "@/lib/content";
+import { decodeSegment, getPostsByTag } from "@/lib/content";
 import { PostCard } from "@/components/post-card";
-
-export async function generateStaticParams() {
-  return getTags().map((t) => ({ name: t.name }));
-}
 
 type Props = { params: Promise<{ name: string }> };
 
@@ -18,7 +14,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function TagPage({ params }: Props) {
   const { name } = await params;
-  const posts = getPostsByTag(decodeSegment(name));
+  const posts = await getPostsByTag(decodeSegment(name));
   if (posts.length === 0) notFound();
 
   return (

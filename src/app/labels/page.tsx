@@ -6,9 +6,9 @@ export const metadata: Metadata = { title: "标签 · 分类" };
 
 export const dynamic = "force-dynamic";
 
-export default function LabelsPage() {
-  const categories = getCategories();
-  const tags = getTags();
+export default async function LabelsPage() {
+  const categories = await getCategories();
+  const tags = await getTags();
 
   return (
     <div className="container-blog py-10">

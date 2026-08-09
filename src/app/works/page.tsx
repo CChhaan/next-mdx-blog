@@ -8,9 +8,9 @@ export const metadata: Metadata = {
   title: "作品",
 };
 
-export default function WorksPage() {
-  const { sections } = getResolvedSettings();
-  const posts = getPosts("works");
+export default async function WorksPage() {
+  const { sections } = await getResolvedSettings();
+  const posts = await getPosts("works");
   return (
     <div className="container-blog py-10">
       <header className="mb-8">
@@ -29,7 +29,7 @@ export default function WorksPage() {
         </div>
       ) : (
         <p className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">
-          还没有内容，去 content/works 下添加一篇 .mdx 吧。
+          还没有内容，去后台管理（右上角齿轮）添加一篇作品吧。
         </p>
       )}
     </div>

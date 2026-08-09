@@ -1,8 +1,6 @@
 import "server-only";
-import fs from "node:fs";
-import path from "node:path";
-import matter from "gray-matter";
 import type { ContentType, Post, PostFrontmatter } from "@/lib/types";
+import { getPostRow, listAllPosts, listPosts } from "@/lib/db";
 
 // 纯工具 / 类型与客户端共用，避免 server-only 泄露进 Client Bundle
 export {
@@ -16,77 +14,67 @@ export {
 
 export const CONTENT_TYPES = ["notes", "summaries", "works", "statuses"] as const;
 
-const CONTENT_DIR = path.join(process.cwd(), "content");
-
-function typeDir(type: ContentType): string {
-  return path.join(CONTENT_DIR, type);
-}
-
-function isMdxFile(name: string): boolean {
-  return name.endsWith(".mdx") || name.endsWith(".md");
-}
-
-/** 读取某一类型下的所有文章（不含内容 body，含 raw） */
-export function getPosts(type: ContentType): Post[] {
-  const dir = typeDir(type);
-  if (!fs.existsSync(dir)) return [];
-
-  const posts = fs
-    .readdirSync(dir)
-    .filter(isMdxFile)
-    .map((file) => {
-      const fullPath = path.join(dir, file);
-      const raw = fs.readFileSync(fullPath, "utf-8");
-      const { data, content } = matter(raw);
-      const frontmatter = normalizeFrontmatter(data);
-      return {
-        slug: path.basename(file, path.extname(file)),
-        type,
-        frontmatter,
-        content,
-        raw,
-      } satisfies Post;
-    })
-    .filter((post) => !post.frontmatter.draft)
-    .sort((a, b) => b.frontmatter.date.localeCompare(a.frontmatter.date));
-
-  return posts;
-}
-
-/** 读取某类型的单篇文章 */
-export function getPost(type: ContentType, slug: string): Post | undefined {
-  const dir = typeDir(type);
-  const mdxPath = path.join(dir, `${slug}.mdx`);
-  const mdPath = path.join(dir, `${slug}.md`);
-  const fullPath = fs.existsSync(mdxPath) ? mdxPath : mdPath;
-  if (!fs.existsSync(fullPath)) return undefined;
-
-  const raw = fs.readFileSync(fullPath, "utf-8");
-  const { data, content } = matter(raw);
+function rowToPost(row: {
+  slug: string;
+  type: string;
+  title: string;
+  date: string;
+  category: string | null;
+  tags: string | null;
+  summary: string | null;
+  cover: string | null;
+  draft: number;
+  content: string;
+  raw: string;
+}): Post {
+  let tags: string[] | undefined;
+  try {
+    if (row.tags) tags = JSON.parse(row.tags) as string[];
+  } catch {
+    tags = undefined;
+  }
+  const frontmatter: PostFrontmatter = {
+    title: row.title,
+    date: row.date,
+    category: row.category ?? undefined,
+    tags,
+    summary: row.summary ?? undefined,
+    cover: row.cover ?? undefined,
+    draft: Boolean(row.draft),
+  };
   return {
-    slug,
-    type,
-    frontmatter: normalizeFrontmatter(data),
-    content,
-    raw,
+    slug: row.slug,
+    type: row.type as ContentType,
+    frontmatter,
+    content: row.content,
+    raw: row.raw,
   };
 }
 
+/** 读取某一类型下的所有文章（不含草稿） */
+export async function getPosts(type: ContentType): Promise<Post[]> {
+  const rows = await listPosts(type);
+  return rows.map(rowToPost);
+}
+
+/** 读取某类型的单篇文章 */
+export async function getPost(type: ContentType, slug: string): Promise<Post | undefined> {
+  const row = await getPostRow(type, slug);
+  return row ? rowToPost(row) : undefined;
+}
+
 /** 聚合所有类型（首页/搜索/归档用） */
-export function getAllPosts(): Post[] {
-  return CONTENT_TYPES.flatMap((type) => getPosts(type)).sort((a, b) =>
-    b.frontmatter.date.localeCompare(a.frontmatter.date)
-  );
+export async function getAllPosts(): Promise<Post[]> {
+  const rows = await listAllPosts();
+  return rows.map(rowToPost);
 }
 
 /** 所有分类：{ name, count, posts }[]（按文章数降序） */
-export function getCategories(): {
-  name: string;
-  count: number;
-  posts: Post[];
-}[] {
+export async function getCategories(): Promise<
+  { name: string; count: number; posts: Post[] }[]
+> {
   const map = new Map<string, Post[]>();
-  for (const post of getAllPosts()) {
+  for (const post of await getAllPosts()) {
     if (!post.frontmatter.category) continue;
     const list = map.get(post.frontmatter.category) ?? [];
     list.push(post);
@@ -97,14 +85,14 @@ export function getCategories(): {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-export function getPostsByCategory(name: string): Post[] {
-  return getCategories().find((c) => c.name === name)?.posts ?? [];
+export async function getPostsByCategory(name: string): Promise<Post[]> {
+  return (await getCategories()).find((c) => c.name === name)?.posts ?? [];
 }
 
 /** 所有标签：{ name, count, posts }[]（按文章数降序） */
-export function getTags(): { name: string; count: number; posts: Post[] }[] {
+export async function getTags(): Promise<{ name: string; count: number; posts: Post[] }[]> {
   const map = new Map<string, Post[]>();
-  for (const post of getAllPosts()) {
+  for (const post of await getAllPosts()) {
     for (const tag of post.frontmatter.tags ?? []) {
       const list = map.get(tag) ?? [];
       list.push(post);
@@ -116,14 +104,14 @@ export function getTags(): { name: string; count: number; posts: Post[] }[] {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-export function getPostsByTag(name: string): Post[] {
-  return getTags().find((t) => t.name === name)?.posts ?? [];
+export async function getPostsByTag(name: string): Promise<Post[]> {
+  return (await getTags()).find((t) => t.name === name)?.posts ?? [];
 }
 
 /** 归档：按 年-月 分组，倒序 */
-export function getArchive(): { key: string; label: string; posts: Post[] }[] {
+export async function getArchive(): Promise<{ key: string; label: string; posts: Post[] }[]> {
   const map = new Map<string, Post[]>();
-  for (const post of getAllPosts()) {
+  for (const post of await getAllPosts()) {
     const key = post.frontmatter.date.slice(0, 7);
     const list = map.get(key) ?? [];
     list.push(post);
@@ -136,29 +124,4 @@ export function getArchive(): { key: string; label: string; posts: Post[] }[] {
       posts,
     }))
     .sort((a, b) => b.key.localeCompare(a.key));
-}
-
-function normalizeFrontmatter(data: Record<string, unknown>): PostFrontmatter {
-  const tags = Array.isArray(data.tags)
-    ? data.tags.map(String)
-    : typeof data.tags === "string"
-      ? [data.tags]
-      : undefined;
-  return {
-    title: String(data.title ?? "无标题"),
-    date: toDateString(data.date),
-    category: data.category ? String(data.category) : undefined,
-    tags,
-    summary: data.summary ? String(data.summary) : undefined,
-    cover: data.cover ? String(data.cover) : undefined,
-    draft: Boolean(data.draft),
-  };
-}
-
-/** frontmatter 的 date 可能被 YAML 解析成 Date 对象，统一转成 YYYY-MM-DD */
-function toDateString(value: unknown): string {
-  if (value instanceof Date) {
-    return value.toISOString().slice(0, 10);
-  }
-  return String(value ?? "1970-01-01").slice(0, 10);
 }

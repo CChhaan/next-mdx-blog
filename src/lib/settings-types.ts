@@ -14,7 +14,7 @@ export type BannerSettings = {
   subtitle: string;
 };
 
-export type ThemePresetId = "moss" | "coffee" | "graphite";
+export type ThemePresetId = "moss" | "coffee" | "graphite" | "aurora";
 
 /** 列表页的分栏：标题 + 副标题（可自定义） */
 export type SectionSettings = {

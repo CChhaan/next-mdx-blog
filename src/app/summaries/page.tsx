@@ -8,9 +8,9 @@ export const metadata: Metadata = {
   title: "总结",
 };
 
-export default function SummariesPage() {
-  const { sections } = getResolvedSettings();
-  const posts = getPosts("summaries");
+export default async function SummariesPage() {
+  const { sections } = await getResolvedSettings();
+  const posts = await getPosts("summaries");
   return (
     <div className="container-blog py-10">
       <header className="mb-8">
@@ -29,7 +29,7 @@ export default function SummariesPage() {
         </div>
       ) : (
         <p className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">
-          还没有内容，去 content/summaries 下添加一篇 .mdx 吧。
+          还没有内容，去后台管理（右上角齿轮）添加一篇总结吧。
         </p>
       )}
     </div>

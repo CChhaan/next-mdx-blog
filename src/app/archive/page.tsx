@@ -6,8 +6,8 @@ import { postHref, TYPE_LABELS } from "@/components/post-card";
 
 export const metadata: Metadata = { title: "归档" };
 
-export default function ArchivePage() {
-  const archive = getArchive();
+export default async function ArchivePage() {
+  const archive = await getArchive();
   const total = archive.reduce((sum, m) => sum + m.posts.length, 0);
 
   return (

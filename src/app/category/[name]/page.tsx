@@ -2,12 +2,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { decodeSegment, getCategories, getPostsByCategory } from "@/lib/content";
+import { decodeSegment, getPostsByCategory } from "@/lib/content";
 import { PostCard } from "@/components/post-card";
-
-export async function generateStaticParams() {
-  return getCategories().map((c) => ({ name: c.name }));
-}
 
 type Props = { params: Promise<{ name: string }> };
 
@@ -18,7 +14,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function CategoryPage({ params }: Props) {
   const { name } = await params;
-  const posts = getPostsByCategory(decodeSegment(name));
+  const posts = await getPostsByCategory(decodeSegment(name));
   if (posts.length === 0) notFound();
 
   return (

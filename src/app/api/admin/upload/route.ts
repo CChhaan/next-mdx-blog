@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import fs from "node:fs";
-import path from "node:path";
 import { isAdmin } from "@/lib/admin";
+import { saveFile } from "@/lib/db";
 
-const BANNER_DIR = path.join(process.cwd(), "public", "banner");
 const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "image/gif"]);
 
 export async function POST(req: Request) {
@@ -21,11 +19,9 @@ export async function POST(req: Request) {
   }
 
   const ext = file.type === "image/svg+xml" ? "svg" : file.type === "image/webp" ? "webp" : file.type === "image/gif" ? "gif" : file.type === "image/jpeg" ? "jpg" : "png";
-  const filename = `banner-${Date.now()}.${ext}`;
+  const key = `banner-${Date.now()}.${ext}`;
 
-  if (!fs.existsSync(BANNER_DIR)) fs.mkdirSync(BANNER_DIR, { recursive: true });
-  const buffer = Buffer.from(await file.arrayBuffer());
-  fs.writeFileSync(path.join(BANNER_DIR, filename), buffer);
+  await saveFile(key, file.type, new Uint8Array(await file.arrayBuffer()));
 
-  return NextResponse.json({ ok: true, url: `/banner/${filename}` });
+  return NextResponse.json({ ok: true, url: `/api/files/${key}` });
 }

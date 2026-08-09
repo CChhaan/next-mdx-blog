@@ -6,9 +6,11 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:seed": "node scripts/seed.mjs"
   },
   "dependencies": {
+    "@libsql/client": "^0.17.4",
     "@mdxeditor/editor": "^4.2.0",
     "@tailwindcss/typography": "^0.5.20",
     "clsx": "^2.1.1",

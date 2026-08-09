@@ -1,7 +1,7 @@
 import "server-only";
-import fs from "node:fs";
-import path from "node:path";
 import { siteConfig } from "@/site.config";
+import { DEFAULT_THEME_PRESET } from "@/lib/theme-presets";
+import { getSettingsData, saveSettingsData } from "@/lib/db";
 import type {
   BlogSettings,
   NavItem,
@@ -20,15 +20,13 @@ export type {
 
 export type ResolvedSettings = BlogSettings;
 
-const SETTINGS_PATH = path.join(process.cwd(), "config", "site.settings.json");
-
 function defaultSettings(): ResolvedSettings {
   return {
     name: siteConfig.name,
     author: siteConfig.author,
     bio: siteConfig.bio,
     nav: siteConfig.nav,
-    themePreset: "moss",
+    themePreset: DEFAULT_THEME_PRESET,
     banner: {
       enabled: true,
       image: "",
@@ -60,13 +58,12 @@ function defaultSections(): Sections {
   };
 }
 
-/** 读取持久化设置，未保存过则返回默认 */
-export function getResolvedSettings(): ResolvedSettings {
+/** 读取持久化设置（Turso settings 表），未保存过则返回默认 */
+export async function getResolvedSettings(): Promise<ResolvedSettings> {
   const defaults = defaultSettings();
-  if (!fs.existsSync(SETTINGS_PATH)) return defaults;
-
   try {
-    const raw = fs.readFileSync(SETTINGS_PATH, "utf-8");
+    const raw = await getSettingsData();
+    if (!raw) return defaults;
     const data = JSON.parse(raw) as Partial<BlogSettings>;
     return normalize(data, defaults);
   } catch {
@@ -74,12 +71,10 @@ export function getResolvedSettings(): ResolvedSettings {
   }
 }
 
-/** 保存设置（写盘前做归一化，保证结构完整） */
-export function saveSettings(input: Partial<BlogSettings>): ResolvedSettings {
-  const resolved = normalize(input, getResolvedSettings());
-  const dir = path.dirname(SETTINGS_PATH);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(resolved, null, 2), "utf-8");
+/** 保存设置（写入前做归一化，保证结构完整） */
+export async function saveSettings(input: Partial<BlogSettings>): Promise<ResolvedSettings> {
+  const resolved = normalize(input, await getResolvedSettings());
+  await saveSettingsData(JSON.stringify(resolved));
   return resolved;
 }
 
@@ -105,7 +100,9 @@ function normalize(
       enabled: typeof input.banner?.enabled === "boolean"
         ? input.banner.enabled
         : base.banner.enabled,
-      image: clean(input.banner?.image, base.banner.image),
+      image: typeof input.banner?.image === "string"
+        ? input.banner.image.trim()
+        : base.banner.image,
       title: clean(input.banner?.title, base.banner.title),
       subtitle: clean(input.banner?.subtitle, base.banner.subtitle),
     },
@@ -134,5 +131,10 @@ function clean(value: unknown, fallback: string): string {
 }
 
 function isThemePreset(value: unknown): value is ThemePresetId {
-  return value === "moss" || value === "coffee" || value === "graphite";
+  return (
+    value === "moss" ||
+    value === "coffee" ||
+    value === "graphite" ||
+    value === "aurora"
+  );
 }

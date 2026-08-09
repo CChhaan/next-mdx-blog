@@ -19,7 +19,7 @@ export default async function AdminTypePage({
   if (!CONTENT_TYPES.includes(type as ContentType)) notFound();
 
   const t = type as ContentType;
-  const posts = getPosts(t);
+  const posts = await getPosts(t);
 
   return (
     <div>
@@ -32,7 +32,7 @@ export default async function AdminTypePage({
             </span>
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            编辑、删除本地 <code>content/{t}</code> 下的 MDX 内容。
+            编辑、删除数据库中的内容（Turso）。
           </p>
         </div>
         <Link

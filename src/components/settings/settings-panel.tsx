@@ -3,7 +3,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useSettings } from "@/components/settings/settings-provider";
-import { THEME_PRESETS } from "@/lib/theme-presets";
+import { THEME_PRESETS, DEFAULT_THEME_PRESET } from "@/lib/theme-presets";
 import { Button } from "@/components/ui/button";
 import { SECTION_KEYS, type NavItem, type SectionKey } from "@/lib/settings-types";
 
@@ -284,7 +284,7 @@ function SettingsForm({
     <div className="space-y-6">
       <section className="space-y-3">
         <h3 className="text-sm font-semibold text-muted-foreground">主题配色</h3>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {THEME_PRESETS.map((p) => (
             <button
               key={p.id}
@@ -300,16 +300,30 @@ function SettingsForm({
               <span
                 className="mb-1.5 block h-3 w-full rounded-full"
                 style={{
-                  background: `linear-gradient(90deg, ${p.light["--primary"]}, ${p.light["--accent"]})`,
+                  background: `linear-gradient(90deg, ${p.light["--primary"]}, ${p.light["--accent"]}, ${p.light["--accent-2"]})`,
                 }}
               />
               {p.name}
+              {p.id === DEFAULT_THEME_PRESET && (
+                <span className="ml-1 rounded bg-muted px-1 text-[10px] text-muted-foreground">
+                  默认
+                </span>
+              )}
             </button>
           ))}
         </div>
         <p className="text-xs text-muted-foreground">
           {THEME_PRESETS.find((p) => p.id === draft.themePreset)?.description}
         </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={draft.themePreset === DEFAULT_THEME_PRESET}
+          onClick={() => set({ themePreset: DEFAULT_THEME_PRESET })}
+        >
+          恢复默认皮肤
+        </Button>
       </section>
 
       <section className="space-y-3">
@@ -323,12 +337,24 @@ function SettingsForm({
           显示 banner（默认灰色纯色底）
         </label>
         <Field label="背景图 URL（留空 = 灰色底）">
-          <input
-            className={inputCls}
-            value={draft.banner.image}
-            onChange={(e) => set({ banner: { image: e.target.value } })}
-            placeholder="/banner/xxx.png 或 https://…"
-          />
+          <div className="flex items-start gap-2">
+            <input
+              className={inputCls}
+              value={draft.banner.image}
+              onChange={(e) => set({ banner: { image: e.target.value } })}
+              placeholder="/banner/xxx.png 或 https://…"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!draft.banner.image}
+              onClick={() => set({ banner: { image: "" } })}
+              className="shrink-0"
+            >
+              清除
+            </Button>
+          </div>
         </Field>
         <div>
           <span className="mb-1.5 block text-sm font-medium text-foreground">

@@ -143,7 +143,12 @@ export function SettingsProvider({
         themePreset: patchThemePreset,
         ...rest
       } = patch;
-      const next: BlogSettings = { ...prev, ...rest, banner: prev.banner };
+      const next: BlogSettings = {
+        ...prev,
+        ...rest,
+        banner: prev.banner,
+        themePreset: patchThemePreset ?? prev.themePreset,
+      };
       if (patchBanner) next.banner = { ...prev.banner, ...patchBanner };
       if (patchSections) {
         next.sections = { ...prev.sections };

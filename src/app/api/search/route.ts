@@ -20,7 +20,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ results: [] });
   }
 
-  const hits = searchPosts(getAllPosts(), q).slice(0, 10);
+  const hits = searchPosts(await getAllPosts(), q).slice(0, 10);
   const results: SearchResult[] = hits.map((post) => ({
     type: post.type,
     slug: post.slug,
