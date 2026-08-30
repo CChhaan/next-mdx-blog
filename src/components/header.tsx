@@ -28,18 +28,20 @@ export function Header() {
         </Link>
 
         <nav className="hidden items-center justify-self-center gap-1 md:flex">
-          {nav.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-muted",
-                pathname === item.href ? "text-primary" : "text-foreground"
-              )}
-            >
-              {item.label}
-            </Link>
-          ))}
+          {nav
+            .filter((item) => item.href !== "/practice" || admin === true)
+            .map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-muted",
+                  pathname === item.href ? "text-primary" : "text-foreground"
+                )}
+              >
+                {item.label}
+              </Link>
+            ))}
         </nav>
 
         <div className="flex items-center justify-self-end gap-1">
@@ -137,19 +139,21 @@ export function Header() {
       {open && (
         <nav className="border-t border-border md:hidden">
           <div className="container-blog flex flex-col gap-1 py-2">
-            {nav.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setOpen(false)}
-                className={cn(
-                  "rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-muted",
-                  pathname === item.href ? "text-primary" : "text-foreground"
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {nav
+              .filter((item) => item.href !== "/practice" || admin === true)
+              .map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setOpen(false)}
+                  className={cn(
+                    "rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-muted",
+                    pathname === item.href ? "text-primary" : "text-foreground"
+                  )}
+                >
+                  {item.label}
+                </Link>
+              ))}
           </div>
         </nav>
       )}
