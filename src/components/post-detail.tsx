@@ -8,11 +8,13 @@ import { TYPE_LABELS } from "@/components/post-card";
 import { extractHeadings, rehypeHeadingIds } from "@/lib/headings";
 import { TocSidebar } from "@/components/toc-sidebar";
 import { ArticleEditButton } from "@/components/article-edit";
+import { getNotePracticeStats } from "@/lib/practice-db";
 
-export function PostDetail({ post }: { post: Post }) {
+export async function PostDetail({ post }: { post: Post }) {
   const { title, date, category, tags, summary } = post.frontmatter;
   const toc = extractHeadings(post.content);
   const hasToc = toc.length > 0;
+  const stats = post.type === "notes" ? await getNotePracticeStats(post.slug) : null;
 
   const header = (
     <>
@@ -49,6 +51,18 @@ export function PostDetail({ post }: { post: Post }) {
       {summary && (
         <div className="mt-6 border-l-4 border-accent bg-muted px-4 py-3 text-sm text-muted-foreground">
           {summary}
+        </div>
+      )}
+
+      {stats && stats.totalAttempts > 0 && (
+        <div className="mt-6 rounded-lg border border-border bg-card px-4 py-3 text-sm">
+          <p className="mb-1 font-medium text-muted-foreground">练习统计</p>
+          <div className="flex gap-4 text-xs text-muted-foreground">
+            <span>练习次数：{stats.totalAttempts}</span>
+            <span>出题次数：{stats.totalQuestions}</span>
+            <span>正确率：{Math.round((stats.correctCount / stats.totalQuestions) * 100)}%</span>
+            {stats.lastPracticeDate && <span>上次练习：{stats.lastPracticeDate}</span>}
+          </div>
         </div>
       )}
 

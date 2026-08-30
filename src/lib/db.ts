@@ -11,7 +11,7 @@ import { createClient, type Client } from "@libsql/client";
 
 let client: Client | null = null;
 
-function getDb(): Client {
+export function getDb(): Client {
   if (!client) {
     client = createClient({
       url: process.env.DATABASE_URL ?? "file:blog.db",
@@ -54,6 +54,32 @@ export function ensureSchema(): Promise<void> {
           key  TEXT PRIMARY KEY,
           mime TEXT NOT NULL,
           data BLOB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS practice_records (
+          id             TEXT PRIMARY KEY,
+          date           TEXT NOT NULL,
+          note_slugs     TEXT NOT NULL,
+          question_count INTEGER NOT NULL,
+          correct_count  INTEGER NOT NULL DEFAULT 0,
+          status         TEXT NOT NULL DEFAULT 'pending',
+          quiz_json      TEXT NOT NULL,
+          created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS practice_answers (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          record_id      TEXT NOT NULL,
+          question_index INTEGER NOT NULL,
+          note_slug      TEXT NOT NULL,
+          question       TEXT NOT NULL,
+          question_type  TEXT NOT NULL,
+          options        TEXT,
+          user_answer    TEXT,
+          correct_answer TEXT NOT NULL,
+          is_correct     INTEGER,
+          explanation    TEXT,
+          FOREIGN KEY (record_id) REFERENCES practice_records(id)
         );
         `
       )
