@@ -46,7 +46,8 @@ const GRADE_SYSTEM_PROMPT = `你是一位严格的阅卷老师。根据学生笔
 2. 解析要指出正确答案的依据，并引用笔记中的具体知识点
 3. 如果学生答错，分析错误原因（概念混淆/理解偏差/记忆错误）
 4. 每题标注正确的笔记位置（slug + 章节或关键词）
-5. 输出 JSON：{ "results": [ { "index", "isCorrect"(boolean), "correctAnswer", "explanation", "notePosition"(string) } ] }`;
+5. 输出 JSON：{ "results": [ { "index", "isCorrect"(boolean), "correctAnswer", "explanation", "notePosition"(string) } ] }
+6. 每个结果对象的 index 必须与题目中给出的 index 一致，且 results 按题目顺序输出`;
 
 function normalizeQuizType(t: unknown): "choice" | "fill" | "app" {
   const s = String(t ?? "").toLowerCase();
@@ -147,8 +148,9 @@ export async function getTodayQuiz(): Promise<{
     throw new Error("AI 返回的题目格式异常，请重试");
   }
 
-  const quiz = (parsed.quiz ?? []).slice(0, 10).map((q) => ({
+  const quiz = (parsed.quiz ?? []).slice(0, 10).map((q, i) => ({
     ...q,
+    index: i,
     type: normalizeQuizType(q.type),
   }));
   const dateId = buildDateId();
@@ -165,7 +167,7 @@ export async function submitAndGrade(
   recordId: string,
   userAnswers: { index: number; answer: string }[]
 ): Promise<{
-  results: { index: number; isCorrect: boolean; correctAnswer: string; explanation: string; notePosition: string }[];
+  results: { index: number; isCorrect: boolean; correctAnswer: string; explanation: string; noteSlug: string; userAnswer: string }[];
 }> {
   const record = await getRecord(recordId);
   if (!record) throw new Error("练习记录不存在");
@@ -194,13 +196,21 @@ export async function submitAndGrade(
   }
 
   const results = (parsed.results ?? []).slice(0, 10);
-  const grading = results.map((r) => ({
-    index: r.index,
+  const enrichedResults = results.map((r, i) => ({
+    index: i,
     isCorrect: Boolean(r.isCorrect),
+    correctAnswer: r.correctAnswer ?? record.quiz[i]?.correctAnswer ?? "",
     explanation: r.explanation ?? "无解析",
+    noteSlug: record.quiz[i]?.noteSlug ?? "",
+    userAnswer: userAnswers.find((a) => a.index === i)?.answer ?? "",
+  }));
+  const grading = enrichedResults.map((r) => ({
+    index: r.index,
+    isCorrect: r.isCorrect,
+    explanation: r.explanation,
   }));
 
   await gradeAndUpdate(recordId, grading);
 
-  return { results };
+  return { results: enrichedResults };
 }
