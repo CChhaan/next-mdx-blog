@@ -1,9 +1,9 @@
 ﻿export const dynamic = "force-dynamic";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import Link from "next/link";
-import { decodeSegment, getPostsByTag } from "@/lib/content";
+import { decodeSegment, getCategories, getPostsByTag, getTags } from "@/lib/content";
 import { PostCard } from "@/components/post-card";
+import { FilterSidebar } from "@/components/filter-sidebar";
 
 type Props = { params: Promise<{ name: string }> };
 
@@ -14,26 +14,34 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function TagPage({ params }: Props) {
   const { name } = await params;
-  const posts = await getPostsByTag(decodeSegment(name));
+  const decoded = decodeSegment(name);
+  const [posts, categories, tags] = await Promise.all([
+    getPostsByTag(decoded),
+    getCategories(),
+    getTags(),
+  ]);
   if (posts.length === 0) notFound();
 
   return (
     <div className="container-blog py-10">
-      <header className="mb-8">
-        <p className="text-sm text-muted-foreground">
-          <Link href="/tags" className="hover:text-primary">
-            全部标签
-          </Link>
-        </p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight">
-          #{decodeSegment(name)}
-        </h1>
-        <p className="mt-2 text-muted-foreground">共 {posts.length} 篇</p>
-      </header>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {posts.map((post) => (
-          <PostCard key={`${post.type}-${post.slug}`} post={post} />
-        ))}
+      <div className="lg:grid lg:grid-cols-[minmax(0,200px)_minmax(0,1fr)] lg:gap-10">
+        <FilterSidebar
+          categories={categories.map((c) => ({ name: c.name, count: c.count }))}
+          tags={tags.map((t) => ({ name: t.name, count: t.count }))}
+          activeTag={decoded}
+        />
+
+        <div className="min-w-0">
+          <header className="mb-8">
+            <h1 className="text-3xl font-bold tracking-tight">#{decoded}</h1>
+            <p className="mt-2 text-muted-foreground">共 {posts.length} 篇</p>
+          </header>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {posts.map((post) => (
+              <PostCard key={`${post.type}-${post.slug}`} post={post} />
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

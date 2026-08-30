@@ -139,6 +139,30 @@ async function importFiles() {
   return imported;
 }
 
+async function importNoteAssets() {
+  const dir = path.join(ROOT, "public", "notes-assets");
+  if (!fs.existsSync(dir)) return [];
+  const imported = [];
+  for (const file of fs.readdirSync(dir)) {
+    const fullPath = path.join(dir, file);
+    const stat = fs.statSync(fullPath);
+    if (!stat.isFile()) continue;
+    const mime = MIME_BY_EXT[path.extname(file).toLowerCase()];
+    if (!mime) continue;
+    const data = fs.readFileSync(fullPath);
+    await db.execute({
+      sql: `
+        INSERT INTO files (key, mime, data) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET mime = excluded.mime, data = excluded.data
+      `,
+      args: [file, mime, new Uint8Array(data)],
+    });
+    imported.push(file);
+    console.log(`  [files] notes-assets/${file}`);
+  }
+  return imported;
+}
+
 async function importSettings(bannerFiles) {
   const settingsPath = path.join(ROOT, "config", "site.settings.json");
   if (!fs.existsSync(settingsPath)) return;
@@ -171,8 +195,11 @@ async function main() {
   await ensureSchema();
   const posts = await importPosts();
   const bannerFiles = await importFiles();
+  const noteAssets = await importNoteAssets();
   await importSettings(bannerFiles);
-  console.log(`\n完成：posts=${posts}，banner 文件=${bannerFiles.length}，settings=1\n`);
+  console.log(
+    `\n完成：posts=${posts}，banner 文件=${bannerFiles.length}，笔记图片=${noteAssets.length}，settings=1\n`
+  );
   db.close();
 }
 

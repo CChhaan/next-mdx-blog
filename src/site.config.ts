@@ -1,7 +1,4 @@
-export type NavItem = {
-  href: string;
-  label: string;
-};
+export type NavItem = { href: string; label: string };
 
 export type SocialLink = {
   name: string;
@@ -26,7 +23,7 @@ export const siteConfig = {
   /** 一句话简介（显示在首页 hero 区） */
   bio: "记录笔记、总结、作品，以及一些碎碎念。",
   /** 站点 URL（上线后填，如 https://xxx.vercel.app） */
-  url: "http://localhost:3000",
+  url: "https://next-mdx-blog-gold.vercel.app",
 
   /** 顶部导航。href 会出现在 URL 中，请使用合法路径 */
   nav: [
@@ -47,13 +44,7 @@ export const siteConfig = {
    * 未配置（全部留空）时，详情页显示占位提示，不影响使用。
    * 配置方法见 README「评论区」章节。
    */
-  giscus: {
-    repo: "",
-    repoId: "",
-    category: "",
-    categoryId: "",
-    lang: "zh-CN",
-  },
+  giscus: { repo: "", repoId: "", category: "", categoryId: "", lang: "zh-CN" },
 
   /** 每类内容在列表页的展示标题与描述（可自定义） */
   sections: {

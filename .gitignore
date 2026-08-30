@@ -42,8 +42,14 @@ prod.log
 /blog.db
 /data/
 
+# 本地操作手册（含口令，严禁上传）
+/docs/OPERATIONS.md
+
 # 本地上传的 banner 图片（保留占位说明，不提交二进制）
 /public/banner/
+
+# 本地笔记配图（已导入 Turso files 表，通过 /api/files/ 提供，不提交二进制）
+/public/notes-assets/
 
 # vercel
 .vercel
