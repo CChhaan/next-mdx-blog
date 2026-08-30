@@ -184,7 +184,7 @@ export function PracticeClient({ record, initialAnswers }: Props) {
                     className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none transition-colors focus:border-primary"
                   />
                 )}
-                {q.type === "app" && (
+                {q.type !== "choice" && q.type !== "fill" && (
                   <textarea
                     placeholder="输入你的解答……"
                     rows={3}

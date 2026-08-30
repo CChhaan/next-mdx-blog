@@ -36,7 +36,8 @@ ${EXAM_REFERENCE}
 5. 应用题要有实际场景，如"假设你正在配置一个系统……"
 6. 应用题答案需简洁具体，控制在 50 字以内
 7. 每道题标注引用自哪篇笔记（用 slug 标识）
-8. 输出 JSON 格式：{ "quiz": [ { "index", "noteSlug", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }`;
+8. 输出 JSON 格式：{ "quiz": [ { "index", "noteSlug", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }
+9. 其中 type 只能是 "choice"（选择题）、"fill"（填空题）、"app"（应用题）三者之一，务必使用英文缩写 "app" 表示应用题，不要输出 "application" 等其他写法`;
 
 const GRADE_SYSTEM_PROMPT = `你是一位严格的阅卷老师。根据学生笔记内容和标准答案，评判学生的回答是否正确，并给出解析。
 
@@ -46,6 +47,13 @@ const GRADE_SYSTEM_PROMPT = `你是一位严格的阅卷老师。根据学生笔
 3. 如果学生答错，分析错误原因（概念混淆/理解偏差/记忆错误）
 4. 每题标注正确的笔记位置（slug + 章节或关键词）
 5. 输出 JSON：{ "results": [ { "index", "isCorrect"(boolean), "correctAnswer", "explanation", "notePosition"(string) } ] }`;
+
+function normalizeQuizType(t: unknown): "choice" | "fill" | "app" {
+  const s = String(t ?? "").toLowerCase();
+  if (s === "choice" || s === "选择题") return "choice";
+  if (s === "fill" || s === "填空" || s === "填空题") return "fill";
+  return "app";
+}
 
 function pickRandom<T>(arr: T[], weights: number[], count: number): T[] {
   const total = weights.reduce((s, w) => s + w, 0);
@@ -139,7 +147,10 @@ export async function getTodayQuiz(): Promise<{
     throw new Error("AI 返回的题目格式异常，请重试");
   }
 
-  const quiz = (parsed.quiz ?? []).slice(0, 10);
+  const quiz = (parsed.quiz ?? []).slice(0, 10).map((q) => ({
+    ...q,
+    type: normalizeQuizType(q.type),
+  }));
   const dateId = buildDateId();
   const recordId = `${dateId}-${Date.now().toString(36)}`;
   const noteSlugs = selected.map((n) => n.slug);
