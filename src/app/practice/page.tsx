@@ -27,6 +27,7 @@ export default async function PracticePage() {
       }}
       initialAnswers={answers.map((a) => ({
         index: a.questionIndex,
+        question: a.question,
         userAnswer: a.userAnswer,
         isCorrect: a.isCorrect,
         explanation: a.explanation,

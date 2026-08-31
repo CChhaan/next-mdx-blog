@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { encodeSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -17,6 +17,7 @@ type QuizItem = {
 
 type AnswerInfo = {
   index: number;
+  question: string;
   userAnswer: string | null;
   isCorrect: number | null;
   explanation: string | null;
@@ -29,6 +30,14 @@ type Props = {
   initialAnswers: AnswerInfo[];
 };
 
+type HistoryRecord = {
+  id: string;
+  date: string;
+  status: string;
+  questionCount: number;
+  correctCount: number;
+};
+
 export function PracticeClient({ record, initialAnswers }: Props) {
   const [status, setStatus] = useState<"idle" | "generating" | "answering" | "submitting" | "result">(
     record ? (record.status === "submitted" ? "result" : "answering") : "idle"
@@ -38,6 +47,41 @@ export function PracticeClient({ record, initialAnswers }: Props) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [results, setResults] = useState<AnswerInfo[]>(initialAnswers);
   const [error, setError] = useState("");
+  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [viewingHistory, setViewingHistory] = useState<{ id: string; quiz: QuizItem[]; results: AnswerInfo[] } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/practice/history")
+      .then((r) => r.json())
+      .then((json: { ok: boolean; data?: HistoryRecord[] }) => {
+        if (json.ok && json.data) setHistory(json.data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const viewHistory = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/practice/${id}`);
+      const json = (await res.json()) as {
+        ok: boolean;
+        data?: { record: { quiz: QuizItem[] }; answers: (AnswerInfo & { questionIndex: number })[] };
+        error?: string;
+      };
+      if (!json.ok) throw new Error(json.error ?? "加载失败");
+      const answersList = json.data!.answers.map((a) => ({
+        index: a.questionIndex,
+        question: a.question,
+        userAnswer: a.userAnswer,
+        isCorrect: a.isCorrect,
+        explanation: a.explanation,
+        correctAnswer: a.correctAnswer,
+        noteSlug: a.noteSlug,
+      }));
+      setViewingHistory({ id, quiz: json.data!.record.quiz, results: answersList });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "网络错误");
+    }
+  }, []);
 
   const generate = useCallback(async () => {
     setStatus("generating");
@@ -249,7 +293,7 @@ export function PracticeClient({ record, initialAnswers }: Props) {
                   </span>
                   <span>第 {r.index + 1} 题</span>
                 </div>
-                <p className="mb-2 text-sm">{quiz[r.index]?.question}</p>
+                <p className="mb-2 text-sm">{r.question}</p>
                 <div className="space-y-1 text-sm">
                   {!r.isCorrect && (
                     <p>
@@ -281,6 +325,97 @@ export function PracticeClient({ record, initialAnswers }: Props) {
             ))}
           </div>
         </div>
+      )}
+
+      {viewingHistory ? (
+        <div className="mt-12 border-t border-border pt-8">
+          <div className="mb-6 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">历史试卷回顾</h2>
+            <button
+              onClick={() => setViewingHistory(null)}
+              className="text-sm text-muted-foreground transition-colors hover:text-primary"
+            >
+              ← 返回列表
+            </button>
+          </div>
+          <div className="space-y-4">
+            {viewingHistory.results.map((r) => (
+              <div
+                key={r.index}
+                className={cn(
+                  "rounded-lg border p-5",
+                  r.isCorrect ? "border-green-500/30" : "border-red-500/30"
+                )}
+              >
+                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                  <span
+                    className={cn(
+                      "rounded px-1.5 py-0.5 font-medium",
+                      r.isCorrect ? "bg-green-500/10 text-green-600" : "bg-red-500/10 text-red-600"
+                    )}
+                  >
+                    {r.isCorrect ? "✓ 正确" : "✗ 错误"}
+                  </span>
+                  <span>第 {r.index + 1} 题</span>
+                </div>
+                <p className="mb-2 text-sm">{r.question}</p>
+                <div className="space-y-1 text-sm">
+                  {!r.isCorrect && (
+                    <p>
+                      <span className="text-muted-foreground">你的答案：</span>
+                      <span className="text-red-600">{r.userAnswer ?? "未作答"}</span>
+                    </p>
+                  )}
+                  <p>
+                    <span className="text-muted-foreground">正确答案：</span>
+                    <span className={r.isCorrect ? "text-green-600" : "text-foreground"}>
+                      {r.correctAnswer}
+                    </span>
+                  </p>
+                  {r.explanation && (
+                    <p className="mt-2 rounded-md bg-muted p-2.5 leading-relaxed text-muted-foreground">
+                      {r.explanation}
+                    </p>
+                  )}
+                  <p className="mt-1">
+                    <Link
+                      href={`/notes/${encodeSegment(r.noteSlug)}`}
+                      className="text-xs text-primary transition-colors hover:text-primary/80"
+                    >
+                      查看笔记 →
+                    </Link>
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        history.length > 0 && (
+          <div className="mt-12 border-t border-border pt-8">
+            <h2 className="mb-4 text-lg font-semibold">历史记录</h2>
+            <ul className="space-y-1">
+              {history.map((h) => (
+                <li key={h.id}>
+                  <button
+                    onClick={() => viewHistory(h.id)}
+                    className="group flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted"
+                  >
+                    <span className="text-sm">{h.date}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {h.status === "submitted"
+                        ? `${h.correctCount} / ${h.questionCount}`
+                        : "未完成"}
+                    </span>
+                    <span className="text-xs text-muted-foreground transition-colors group-hover:text-primary">
+                      查看 →
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
       )}
     </div>
   );

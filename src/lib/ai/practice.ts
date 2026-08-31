@@ -8,6 +8,8 @@ import {
   submitAnswers,
   gradeAndUpdate,
   getAllNotePracticeStats,
+  getRecentWrongAnswers,
+  difficultyFromStats,
   getRecord,
   todayLocalDate,
   type QuizItem,
@@ -130,12 +132,33 @@ export async function getTodayQuiz(): Promise<{
     .map((n) => `【笔记：${n.title}（slug: ${n.slug}）】\n${n.content}`)
     .join("\n\n");
 
+  const wrongAnswers = await getRecentWrongAnswers(selected.map((n) => n.slug));
+  const difficultyMap = difficultyFromStats(stats);
+
+  const wrongBlock =
+    wrongAnswers.length > 0
+      ? `\n\n以下是你这些笔记上的历史错题，请针对这些薄弱点从不同角度重新出题巩固：\n${wrongAnswers
+          .slice(0, 6)
+          .map(
+            (w) =>
+              `- [${w.noteSlug}] 题目「${w.question}」，你答了「${w.userAnswer}」，正确答案是「${w.correctAnswer}」`
+          )
+          .join("\n")}`
+      : "";
+
+  const difficultyBlock = selected
+    .map((n) => {
+      const level = difficultyMap.get(n.slug) ?? "medium";
+      return `- ${n.slug}：当前难度 ${level === "basic" ? "基础" : level === "hard" ? "困难" : "中等"}，请出难度${level === "basic" ? "较低、巩固概念" : level === "hard" ? "较高、综合应用" : "适中、理解应用"}的题`;
+    })
+    .join("\n");
+
   const raw = await chatCompletion(
     [
       { role: "system", content: SYSTEM_PROMPT },
       {
         role: "user",
-        content: `请基于以下笔记内容生成 10 道练习题（混合选择题、填空题、应用题）：\n\n${notesBlock}`,
+        content: `请基于以下笔记内容生成 10 道练习题（混合选择题、填空题、应用题）：\n\n${notesBlock}\n\n【各笔记的目标难度】\n${difficultyBlock}${wrongBlock}`,
       },
     ],
     { temperature: 0.8, responseFormat: "json_object" }
@@ -167,7 +190,7 @@ export async function submitAndGrade(
   recordId: string,
   userAnswers: { index: number; answer: string }[]
 ): Promise<{
-  results: { index: number; isCorrect: boolean; correctAnswer: string; explanation: string; noteSlug: string; userAnswer: string }[];
+  results: { index: number; question: string; isCorrect: boolean; correctAnswer: string; explanation: string; noteSlug: string; userAnswer: string }[];
 }> {
   const record = await getRecord(recordId);
   if (!record) throw new Error("练习记录不存在");
@@ -198,6 +221,7 @@ export async function submitAndGrade(
   const results = (parsed.results ?? []).slice(0, 10);
   const enrichedResults = results.map((r, i) => ({
     index: i,
+    question: record.quiz[i]?.question ?? "",
     isCorrect: Boolean(r.isCorrect),
     correctAnswer: r.correctAnswer ?? record.quiz[i]?.correctAnswer ?? "",
     explanation: r.explanation ?? "无解析",
