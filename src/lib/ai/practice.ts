@@ -8,7 +8,7 @@ import {
   submitAnswers,
   gradeAndUpdate,
   getAllNotePracticeStats,
-  getRecentWrongAnswers,
+  getRecentPracticedSlugs,
   difficultyFromStats,
   getRecord,
   todayLocalDate,
@@ -126,25 +126,17 @@ export async function getTodayQuiz(): Promise<{
   if (notes.length === 0) throw new Error("没有可用的笔记");
 
   const stats = await getAllNotePracticeStats();
-  const selected = selectNotesByDifficulty(notes, stats, Math.min(5, notes.length));
+
+  const recentPracticed = await getRecentPracticedSlugs(3);
+  const candidates = notes.filter((n) => !recentPracticed.includes(n.slug));
+  const pool = candidates.length >= 3 ? candidates : notes;
+  const selected = selectNotesByDifficulty(pool, stats, Math.min(5, pool.length));
 
   const notesBlock = selected
     .map((n) => `【笔记：${n.title}（slug: ${n.slug}）】\n${n.content}`)
     .join("\n\n");
 
-  const wrongAnswers = await getRecentWrongAnswers(selected.map((n) => n.slug));
   const difficultyMap = difficultyFromStats(stats);
-
-  const wrongBlock =
-    wrongAnswers.length > 0
-      ? `\n\n以下是你这些笔记上的历史错题，请针对这些薄弱点从不同角度重新出题巩固：\n${wrongAnswers
-          .slice(0, 6)
-          .map(
-            (w) =>
-              `- [${w.noteSlug}] 题目「${w.question}」，你答了「${w.userAnswer}」，正确答案是「${w.correctAnswer}」`
-          )
-          .join("\n")}`
-      : "";
 
   const difficultyBlock = selected
     .map((n) => {
@@ -158,7 +150,7 @@ export async function getTodayQuiz(): Promise<{
       { role: "system", content: SYSTEM_PROMPT },
       {
         role: "user",
-        content: `请基于以下笔记内容生成 10 道练习题（混合选择题、填空题、应用题）：\n\n${notesBlock}\n\n【各笔记的目标难度】\n${difficultyBlock}${wrongBlock}`,
+        content: `请基于以下笔记内容生成 10 道练习题（混合选择题、填空题、应用题）：\n\n${notesBlock}\n\n【各笔记的目标难度】\n${difficultyBlock}`,
       },
     ],
     { temperature: 0.8, responseFormat: "json_object" }

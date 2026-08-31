@@ -48,40 +48,52 @@ export function PracticeClient({ record, initialAnswers }: Props) {
   const [results, setResults] = useState<AnswerInfo[]>(initialAnswers);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<HistoryRecord[]>([]);
-  const [viewingHistory, setViewingHistory] = useState<{ id: string; quiz: QuizItem[]; results: AnswerInfo[] } | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedResults, setExpandedResults] = useState<AnswerInfo[]>([]);
+  const [expanding, setExpanding] = useState(false);
 
   useEffect(() => {
-    fetch("/api/practice/history")
+    fetch(`/api/practice/history?page=${historyPage}&pageSize=10`)
       .then((r) => r.json())
-      .then((json: { ok: boolean; data?: HistoryRecord[] }) => {
-        if (json.ok && json.data) setHistory(json.data);
+      .then((json: { ok: boolean; data?: { records: HistoryRecord[]; total: number; page: number } }) => {
+        if (json.ok && json.data) {
+          setHistory(json.data.records);
+          setHistoryTotal(json.data.total);
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [historyPage]);
 
-  const viewHistory = useCallback(async (id: string) => {
+  const toggleExpand = useCallback(async (id: string) => {
+    if (expandedId === id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpanding(true);
     try {
       const res = await fetch(`/api/practice/${id}`);
       const json = (await res.json()) as {
         ok: boolean;
         data?: { record: { quiz: QuizItem[] }; answers: (AnswerInfo & { questionIndex: number })[] };
-        error?: string;
       };
-      if (!json.ok) throw new Error(json.error ?? "加载失败");
-      const answersList = json.data!.answers.map((a) => ({
-        index: a.questionIndex,
-        question: a.question,
-        userAnswer: a.userAnswer,
-        isCorrect: a.isCorrect,
-        explanation: a.explanation,
-        correctAnswer: a.correctAnswer,
-        noteSlug: a.noteSlug,
-      }));
-      setViewingHistory({ id, quiz: json.data!.record.quiz, results: answersList });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "网络错误");
-    }
-  }, []);
+      if (json.ok) {
+        const answersList = json.data!.answers.map((a) => ({
+          index: a.questionIndex,
+          question: a.question,
+          userAnswer: a.userAnswer,
+          isCorrect: a.isCorrect,
+          explanation: a.explanation,
+          correctAnswer: a.correctAnswer,
+          noteSlug: a.noteSlug,
+        }));
+        setExpandedResults(answersList);
+        setExpandedId(id);
+      }
+    } catch {}
+    setExpanding(false);
+  }, [expandedId]);
 
   const generate = useCallback(async () => {
     setStatus("generating");
@@ -327,95 +339,116 @@ export function PracticeClient({ record, initialAnswers }: Props) {
         </div>
       )}
 
-      {viewingHistory ? (
+      {history.length > 0 && (
         <div className="mt-12 border-t border-border pt-8">
-          <div className="mb-6 flex items-center justify-between">
-            <h2 className="text-lg font-semibold">历史试卷回顾</h2>
-            <button
-              onClick={() => setViewingHistory(null)}
-              className="text-sm text-muted-foreground transition-colors hover:text-primary"
-            >
-              ← 返回列表
-            </button>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">历史记录</h2>
+            <span className="text-xs text-muted-foreground">共 {historyTotal} 次</span>
           </div>
-          <div className="space-y-4">
-            {viewingHistory.results.map((r) => (
-              <div
-                key={r.index}
-                className={cn(
-                  "rounded-lg border p-5",
-                  r.isCorrect ? "border-green-500/30" : "border-red-500/30"
-                )}
-              >
-                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                  <span
-                    className={cn(
-                      "rounded px-1.5 py-0.5 font-medium",
-                      r.isCorrect ? "bg-green-500/10 text-green-600" : "bg-red-500/10 text-red-600"
-                    )}
-                  >
-                    {r.isCorrect ? "✓ 正确" : "✗ 错误"}
-                  </span>
-                  <span>第 {r.index + 1} 题</span>
-                </div>
-                <p className="mb-2 text-sm">{r.question}</p>
-                <div className="space-y-1 text-sm">
-                  {!r.isCorrect && (
-                    <p>
-                      <span className="text-muted-foreground">你的答案：</span>
-                      <span className="text-red-600">{r.userAnswer ?? "未作答"}</span>
-                    </p>
-                  )}
-                  <p>
-                    <span className="text-muted-foreground">正确答案：</span>
-                    <span className={r.isCorrect ? "text-green-600" : "text-foreground"}>
-                      {r.correctAnswer}
-                    </span>
-                  </p>
-                  {r.explanation && (
-                    <p className="mt-2 rounded-md bg-muted p-2.5 leading-relaxed text-muted-foreground">
-                      {r.explanation}
-                    </p>
-                  )}
-                  <p className="mt-1">
-                    <Link
-                      href={`/notes/${encodeSegment(r.noteSlug)}`}
-                      className="text-xs text-primary transition-colors hover:text-primary/80"
-                    >
-                      查看笔记 →
-                    </Link>
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        history.length > 0 && (
-          <div className="mt-12 border-t border-border pt-8">
-            <h2 className="mb-4 text-lg font-semibold">历史记录</h2>
-            <ul className="space-y-1">
-              {history.map((h) => (
+          <ul className="space-y-1">
+            {history.map((h) => {
+              const expanded = expandedId === h.id;
+              const displayDate = `${h.date.slice(0, 4)}年${Number(h.date.slice(5, 7))}月${Number(h.date.slice(8, 10))}日`;
+              return (
                 <li key={h.id}>
                   <button
-                    onClick={() => viewHistory(h.id)}
+                    onClick={() => toggleExpand(h.id)}
                     className="group flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted"
                   >
-                    <span className="text-sm">{h.date}</span>
+                    <span className="text-sm">{displayDate}</span>
                     <span className="text-sm text-muted-foreground">
                       {h.status === "submitted"
                         ? `${h.correctCount} / ${h.questionCount}`
                         : "未完成"}
                     </span>
                     <span className="text-xs text-muted-foreground transition-colors group-hover:text-primary">
-                      查看 →
+                      {expanded ? "收起 ▲" : "展开 ▼"}
                     </span>
                   </button>
+                  {expanded && (
+                    <div className="mt-2 space-y-4 rounded-lg border border-border bg-muted/30 p-4">
+                      {expanding ? (
+                        <p className="py-4 text-center text-sm text-muted-foreground">加载中……</p>
+                      ) : (
+                        expandedResults.map((r) => (
+                          <div
+                            key={r.index}
+                            className={cn(
+                              "rounded-lg border p-4",
+                              r.isCorrect ? "border-green-500/30" : "border-red-500/30"
+                            )}
+                          >
+                            <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                              <span
+                                className={cn(
+                                  "rounded px-1.5 py-0.5 font-medium",
+                                  r.isCorrect ? "bg-green-500/10 text-green-600" : "bg-red-500/10 text-red-600"
+                                )}
+                              >
+                                {r.isCorrect ? "✓ 正确" : "✗ 错误"}
+                              </span>
+                              <span>第 {r.index + 1} 题</span>
+                            </div>
+                            <p className="mb-2 text-sm">{r.question}</p>
+                            <div className="space-y-1 text-sm">
+                              {!r.isCorrect && (
+                                <p>
+                                  <span className="text-muted-foreground">你的答案：</span>
+                                  <span className="text-red-600">{r.userAnswer ?? "未作答"}</span>
+                                </p>
+                              )}
+                              <p>
+                                <span className="text-muted-foreground">正确答案：</span>
+                                <span className={r.isCorrect ? "text-green-600" : "text-foreground"}>
+                                  {r.correctAnswer}
+                                </span>
+                              </p>
+                              {r.explanation && (
+                                <p className="mt-2 rounded-md bg-muted p-2.5 leading-relaxed text-muted-foreground">
+                                  {r.explanation}
+                                </p>
+                              )}
+                              <p className="mt-1">
+                                <Link
+                                  href={`/notes/${encodeSegment(r.noteSlug)}`}
+                                  className="text-xs text-primary transition-colors hover:text-primary/80"
+                                >
+                                  查看笔记 →
+                                </Link>
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </li>
-              ))}
-            </ul>
-          </div>
-        )
+              );
+            })}
+          </ul>
+
+          {historyTotal > 10 && (
+            <div className="mt-4 flex items-center justify-center gap-4 text-sm">
+              <button
+                onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                disabled={historyPage <= 1}
+                className="rounded-md border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                上一页
+              </button>
+              <span className="text-muted-foreground">
+                第 {historyPage} / {Math.ceil(historyTotal / 10)} 页
+              </span>
+              <button
+                onClick={() => setHistoryPage((p) => p + 1)}
+                disabled={historyPage >= Math.ceil(historyTotal / 10)}
+                className="rounded-md border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                下一页
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

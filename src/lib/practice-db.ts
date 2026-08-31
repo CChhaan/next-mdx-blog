@@ -99,13 +99,43 @@ export async function getRecord(id: string): Promise<PracticeRecord | null> {
   return rs.rows[0] ? mapRecord(rs.rows[0] as Record<string, unknown>) : null;
 }
 
-export async function listRecords(limit = 50): Promise<PracticeRecord[]> {
+export async function listRecords(
+  limit = 10,
+  offset = 0
+): Promise<PracticeRecord[]> {
   await ensureSchema();
   const rs = await getDb().execute({
-    sql: "SELECT * FROM practice_records ORDER BY date DESC, created_at DESC LIMIT ?",
-    args: [limit],
+    sql: "SELECT * FROM practice_records ORDER BY date DESC, created_at DESC LIMIT ? OFFSET ?",
+    args: [limit, offset],
   });
   return rs.rows.map((r) => mapRecord(r as Record<string, unknown>));
+}
+
+export async function countRecords(): Promise<number> {
+  await ensureSchema();
+  const rs = await getDb().execute("SELECT COUNT(*) as n FROM practice_records");
+  return Number(rs.rows[0].n);
+}
+
+/** 最近 N 天出过的笔记 slug（用于多样性约束，避免连续重复） */
+export async function getRecentPracticedSlugs(days: number): Promise<string[]> {
+  await ensureSchema();
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - days);
+  const y = cutoff.getFullYear();
+  const m = String(cutoff.getMonth() + 1).padStart(2, "0");
+  const d = String(cutoff.getDate()).padStart(2, "0");
+  const dateStr = `${y}-${m}-${d}`;
+  const rs = await getDb().execute({
+    sql: "SELECT note_slugs FROM practice_records WHERE date >= ? ORDER BY date DESC",
+    args: [dateStr],
+  });
+  const set = new Set<string>();
+  for (const row of rs.rows) {
+    const slugs = JSON.parse(String(row.note_slugs)) as string[];
+    for (const s of slugs) set.add(s);
+  }
+  return [...set];
 }
 
 export async function createPracticeRecord(
@@ -248,39 +278,6 @@ export async function getAllNotePracticeStats(): Promise<NotePracticeStats[]> {
       totalQuestions: Number(row.total_questions),
       correctCount: Number(row.correct_count),
       lastPracticeDate: String(row.last_practice_date) || null,
-    };
-  });
-}
-
-export type WrongAnswerInfo = {
-  noteSlug: string;
-  question: string;
-  userAnswer: string;
-  correctAnswer: string;
-};
-
-/** 查指定笔记最近一次答错的题（用于出题时针对弱项） */
-export async function getRecentWrongAnswers(slugs: string[]): Promise<WrongAnswerInfo[]> {
-  if (slugs.length === 0) return [];
-  await ensureSchema();
-  const placeholders = slugs.map(() => "?").join(", ");
-  const rs = await getDb().execute({
-    sql: `
-      SELECT pa.note_slug as note_slug, pa.question, pa.user_answer, pa.correct_answer
-      FROM practice_answers pa
-      JOIN practice_records pr ON pr.id = pa.record_id
-      WHERE pa.note_slug IN (${placeholders}) AND pa.is_correct = 0 AND pa.user_answer IS NOT NULL
-      ORDER BY pr.created_at DESC
-    `,
-    args: slugs,
-  });
-  return rs.rows.map((r) => {
-    const row = r as Record<string, unknown>;
-    return {
-      noteSlug: String(row.note_slug),
-      question: String(row.question),
-      userAnswer: String(row.user_answer ?? ""),
-      correctAnswer: String(row.correct_answer),
     };
   });
 }
