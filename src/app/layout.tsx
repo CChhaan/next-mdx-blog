@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AntdRegistry } from "@ant-design/nextjs-registry";
+import { AntdProvider } from "@/components/antd-provider";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SettingsProvider } from "@/components/settings/settings-provider";
@@ -47,17 +49,21 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         )}
       </head>
       <body className="flex min-h-screen flex-col">
-        <ThemeProvider>
-          <SettingsProvider initialSettings={settings}>
-            <Header />
-            <main className="flex-1">{children}</main>
-            <Footer
-              name={settings.name}
-              author={settings.author}
-              socials={siteConfig.socials}
-            />
-          </SettingsProvider>
-        </ThemeProvider>
+        <AntdRegistry>
+          <ThemeProvider>
+            <AntdProvider>
+              <SettingsProvider initialSettings={settings}>
+                <Header />
+                <main className="flex-1">{children}</main>
+                <Footer
+                  name={settings.name}
+                  author={settings.author}
+                  socials={siteConfig.socials}
+                />
+              </SettingsProvider>
+            </AntdProvider>
+          </ThemeProvider>
+        </AntdRegistry>
       </body>
     </html>
   );

@@ -2,8 +2,29 @@
 
 import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
+import {
+  Alert,
+  Button,
+  Card,
+  Collapse,
+  Divider,
+  Empty,
+  Input,
+  InputNumber,
+  Pagination,
+  Progress,
+  Radio,
+  Select,
+  Slider,
+  Space,
+  Spin,
+  Tag,
+  Typography,
+  message,
+} from "antd";
 import { encodeSegment } from "@/lib/types";
-import { cn } from "@/lib/utils";
+
+const { Title, Paragraph, Text } = Typography;
 
 type QuizItem = {
   index: number;
@@ -13,6 +34,7 @@ type QuizItem = {
   options?: string[];
   correctAnswer: string;
   difficulty?: string;
+  kind?: "comprehensive" | "point";
 };
 
 type AnswerInfo = {
@@ -38,6 +60,17 @@ type HistoryRecord = {
   correctCount: number;
 };
 
+const TYPE_LABELS: Record<string, string> = {
+  choice: "选择题",
+  fill: "填空题",
+  app: "应用题",
+};
+const DIFF_LABELS: Record<string, string> = {
+  basic: "基础",
+  medium: "中等",
+  hard: "困难",
+};
+
 export function PracticeClient({ record, initialAnswers }: Props) {
   const [status, setStatus] = useState<"idle" | "generating" | "answering" | "submitting" | "result">(
     record ? (record.status === "submitted" ? "result" : "answering") : "idle"
@@ -53,11 +86,15 @@ export function PracticeClient({ record, initialAnswers }: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedResults, setExpandedResults] = useState<AnswerInfo[]>([]);
   const [expanding, setExpanding] = useState(false);
+  const [count, setCount] = useState(10);
+  const [mode, setMode] = useState<"comprehensive" | "point" | "mixed">("mixed");
+  const [compRatio, setCompRatio] = useState(50);
+  const [messageApi, contextHolder] = message.useMessage();
 
   useEffect(() => {
     fetch(`/api/practice/history?page=${historyPage}&pageSize=10`)
       .then((r) => r.json())
-      .then((json: { ok: boolean; data?: { records: HistoryRecord[]; total: number; page: number } }) => {
+      .then((json: { ok: boolean; data?: { records: HistoryRecord[]; total: number } }) => {
         if (json.ok && json.data) {
           setHistory(json.data.records);
           setHistoryTotal(json.data.total);
@@ -66,40 +103,50 @@ export function PracticeClient({ record, initialAnswers }: Props) {
       .catch(() => {});
   }, [historyPage]);
 
-  const toggleExpand = useCallback(async (id: string) => {
-    if (expandedId === id) {
-      setExpandedId(null);
-      return;
-    }
-    setExpanding(true);
-    try {
-      const res = await fetch(`/api/practice/${id}`);
-      const json = (await res.json()) as {
-        ok: boolean;
-        data?: { record: { quiz: QuizItem[] }; answers: (AnswerInfo & { questionIndex: number })[] };
-      };
-      if (json.ok) {
-        const answersList = json.data!.answers.map((a) => ({
-          index: a.questionIndex,
-          question: a.question,
-          userAnswer: a.userAnswer,
-          isCorrect: a.isCorrect,
-          explanation: a.explanation,
-          correctAnswer: a.correctAnswer,
-          noteSlug: a.noteSlug,
-        }));
-        setExpandedResults(answersList);
-        setExpandedId(id);
+  const toggleExpand = useCallback(
+    async (id: string) => {
+      if (expandedId === id) {
+        setExpandedId(null);
+        return;
       }
-    } catch {}
-    setExpanding(false);
-  }, [expandedId]);
+      setExpanding(true);
+      try {
+        const res = await fetch(`/api/practice/${id}`);
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { answers: (AnswerInfo & { questionIndex: number })[] };
+        };
+        if (json.ok && json.data) {
+          setExpandedResults(
+            json.data.answers.map((a) => ({
+              index: a.questionIndex,
+              question: a.question,
+              userAnswer: a.userAnswer,
+              isCorrect: a.isCorrect,
+              explanation: a.explanation,
+              correctAnswer: a.correctAnswer,
+              noteSlug: a.noteSlug,
+            }))
+          );
+          setExpandedId(id);
+        }
+      } catch {
+      } finally {
+        setExpanding(false);
+      }
+    },
+    [expandedId]
+  );
 
   const generate = useCallback(async () => {
     setStatus("generating");
     setError("");
     try {
-      const res = await fetch("/api/practice/generate", { method: "POST" });
+      const res = await fetch("/api/practice/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count, mode, compRatio: compRatio / 100 }),
+      });
       const json = (await res.json()) as {
         ok: boolean;
         data?: { record: { id: string; quiz: QuizItem[] } };
@@ -115,17 +162,14 @@ export function PracticeClient({ record, initialAnswers }: Props) {
       setError(e instanceof Error ? e.message : "网络错误");
       setStatus("idle");
     }
-  }, []);
+  }, [count, mode, compRatio]);
 
   const submit = useCallback(async () => {
     if (quiz.length === 0) return;
     setStatus("submitting");
     setError("");
     try {
-      const userAnswers = quiz.map((q) => ({
-        index: q.index,
-        answer: answers[q.index] ?? "",
-      }));
+      const userAnswers = quiz.map((q) => ({ index: q.index, answer: answers[q.index] ?? "" }));
       const res = await fetch(`/api/practice/${recordId}/grade`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -151,301 +195,204 @@ export function PracticeClient({ record, initialAnswers }: Props) {
     setStatus("answering");
   }, []);
 
+  const correctCount = results.filter((r) => r.isCorrect).length;
+  const rate = results.length > 0 ? Math.round((correctCount / results.length) * 100) : 0;
+
+  const renderResult = (r: AnswerInfo) => (
+    <Card
+      key={r.index}
+      size="small"
+      styles={{
+        body: {
+          borderLeft: `3px solid ${r.isCorrect ? "#52c41a" : "#ff4d4f"}`,
+        },
+      }}
+    >
+      <Space wrap className="mb-2">
+        <Tag color={r.isCorrect ? "green" : "red"}>{r.isCorrect ? "正确" : "错误"}</Tag>
+        <Text type="secondary">第 {r.index + 1} 题</Text>
+      </Space>
+      <Paragraph className="!mb-2">{r.question}</Paragraph>
+      <Space direction="vertical" size={2} className="w-full">
+        {!r.isCorrect && (
+          <Text type="secondary">
+            你的答案：<Text type="danger">{r.userAnswer ?? "未作答"}</Text>
+          </Text>
+        )}
+        <Text type="secondary">
+          正确答案：<Text>{r.correctAnswer}</Text>
+        </Text>
+        {r.explanation && <Paragraph type="secondary">{r.explanation}</Paragraph>}
+        <Link href={`/notes/${encodeSegment(r.noteSlug)}`} className="text-xs">
+          查看笔记 →
+        </Link>
+      </Space>
+    </Card>
+  );
+
   return (
-    <div className="container-blog max-w-[var(--container-narrow)] py-10">
-      <header className="mb-8">
-        <h1 className="text-3xl font-bold tracking-tight">每日练习</h1>
-        <p className="mt-2 text-muted-foreground">
-          AI 依据笔记生成 10 道题，帮你巩固知识。
-        </p>
-      </header>
+    <div className="mx-auto max-w-3xl px-4 py-10">
+      {contextHolder}
+      <Title level={2}>每日练习</Title>
+      <Paragraph type="secondary">AI 依据笔记考点生成题目，帮你巩固知识。</Paragraph>
 
       {error && (
-        <div className="mb-6 rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-          {error}
-        </div>
+        <Alert type="error" message={error} closable onClose={() => setError("")} className="mb-4" />
       )}
 
       {status === "idle" && (
-        <div className="rounded-xl border border-dashed border-border p-12 text-center">
-          <p className="mb-4 text-muted-foreground">今日练习还没生成</p>
-          <button
-            onClick={generate}
-            className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            开始今日练习
-          </button>
-        </div>
+        <Card title="出题设置" className="mb-6">
+          <Space direction="vertical" size="middle" className="w-full">
+            <Space>
+              <Text>题量</Text>
+              <InputNumber min={1} max={100} value={count} onChange={(v) => setCount(v ?? 10)} />
+            </Space>
+            <Space>
+              <Text>题目类型</Text>
+              <Select
+                value={mode}
+                onChange={setMode}
+                style={{ width: 180 }}
+                options={[
+                  { value: "mixed", label: "混合" },
+                  { value: "comprehensive", label: "只出综合题" },
+                  { value: "point", label: "只出知识点题" },
+                ]}
+              />
+            </Space>
+            {mode === "mixed" && (
+              <div>
+                <Text>综合题占比：{compRatio}%</Text>
+                <Slider min={0} max={100} value={compRatio} onChange={setCompRatio} />
+              </div>
+            )}
+            <Button type="primary" onClick={generate}>
+              开始今日练习
+            </Button>
+          </Space>
+        </Card>
       )}
 
       {status === "generating" && (
-        <div className="rounded-xl border border-dashed border-border p-12 text-center">
-          <p className="animate-pulse text-muted-foreground">AI 正在根据笔记出题，请稍候……</p>
-        </div>
+        <Card className="mb-6"><div className="py-12 text-center"><Spin tip="AI 正在根据考点出题，请稍候……" /></div></Card>
       )}
 
       {status === "answering" && quiz.length > 0 && (
         <div>
-          <div className="mb-6 space-y-6">
+          <Space direction="vertical" size="large" className="w-full">
             {quiz.map((q) => (
-              <div key={q.index} className="rounded-lg border border-border p-5">
-                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="rounded bg-muted px-1.5 py-0.5">
-                    {q.index + 1}/{quiz.length}
-                  </span>
-                  <span className="rounded bg-muted px-1.5 py-0.5">
-                    {q.type === "choice" ? "选择题" : q.type === "fill" ? "填空题" : "应用题"}
-                  </span>
-                  {q.difficulty && (
-                    <span className="rounded bg-muted px-1.5 py-0.5">
-                      {q.difficulty === "hard" ? "困难" : q.difficulty === "medium" ? "中等" : "基础"}
-                    </span>
-                  )}
-                </div>
-                <p className="mb-3 text-sm leading-relaxed">{q.question}</p>
+              <Card key={q.index} size="small">
+                <Space wrap className="mb-3">
+                  <Tag>{q.index + 1}/{quiz.length}</Tag>
+                  <Tag color="blue">{TYPE_LABELS[q.type] ?? q.type}</Tag>
+                  {q.kind && <Tag>{q.kind === "comprehensive" ? "综合题" : "知识点题"}</Tag>}
+                  {q.difficulty && <Tag color={q.difficulty === "hard" ? "red" : q.difficulty === "medium" ? "orange" : "green"}>{DIFF_LABELS[q.difficulty] ?? q.difficulty}</Tag>}
+                </Space>
+                <Paragraph className="!mb-3">{q.question}</Paragraph>
                 {q.type === "choice" && q.options && (
-                  <div className="space-y-2">
-                    {q.options.map((opt, oi) => (
-                      <label
-                        key={oi}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2 text-sm transition-colors",
-                          answers[q.index] === String.fromCharCode(65 + oi)
-                            ? "border-primary bg-primary/5"
-                            : "hover:bg-muted"
-                        )}
-                      >
-                        <input
-                          type="radio"
-                          name={`q-${q.index}`}
-                          value={String.fromCharCode(65 + oi)}
-                          checked={answers[q.index] === String.fromCharCode(65 + oi)}
-                          onChange={() =>
-                            setAnswers((a) => ({ ...a, [q.index]: String.fromCharCode(65 + oi) }))
-                          }
-                          className="text-primary"
-                        />
-                        <span className="font-medium">{String.fromCharCode(65 + oi)}.</span>
-                        <span>{opt}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <Radio.Group
+                    value={answers[q.index]}
+                    onChange={(e) => setAnswers((a) => ({ ...a, [q.index]: e.target.value }))}
+                    className="flex flex-col !gap-3"
+                  >
+                    {q.options.map((opt, oi) => {
+                      const key = String.fromCharCode(65 + oi);
+                      return (
+                        <Radio key={oi} value={key}>
+                          <Text strong>{key}.</Text> {opt}
+                        </Radio>
+                      );
+                    })}
+                  </Radio.Group>
                 )}
                 {q.type === "fill" && (
-                  <input
-                    type="text"
+                  <Input
                     placeholder="输入答案……"
                     value={answers[q.index] ?? ""}
                     onChange={(e) => setAnswers((a) => ({ ...a, [q.index]: e.target.value }))}
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none transition-colors focus:border-primary"
                   />
                 )}
-                {q.type !== "choice" && q.type !== "fill" && (
-                  <textarea
-                    placeholder="输入你的解答……"
+                {q.type === "app" && (
+                  <Input.TextArea
                     rows={3}
+                    placeholder="输入你的解答……"
                     value={answers[q.index] ?? ""}
                     onChange={(e) => setAnswers((a) => ({ ...a, [q.index]: e.target.value }))}
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none transition-colors focus:border-primary"
                   />
                 )}
-              </div>
+              </Card>
             ))}
-          </div>
-          <button
-            onClick={submit}
-            className="w-full rounded-lg bg-primary px-6 py-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
+          </Space>
+          <Button type="primary" block onClick={submit} className="mt-6">
             提交答案
-          </button>
+          </Button>
         </div>
       )}
 
       {status === "submitting" && (
-        <div className="rounded-xl border border-dashed border-border p-12 text-center">
-          <p className="animate-pulse text-muted-foreground">AI 正在判卷，请稍候……</p>
-        </div>
+        <Card><div className="py-12 text-center"><Spin tip="AI 正在判卷，请稍候……" /></div></Card>
       )}
 
       {status === "result" && results.length > 0 && (
         <div>
-          <div className="mb-6 flex items-center justify-between rounded-lg bg-muted p-4">
-            <div>
-              <span className="text-lg font-semibold">
-                正确率：{(results.filter((r) => r.isCorrect).length / results.length) * 100}%
-              </span>
-              <span className="ml-3 text-sm text-muted-foreground">
-                {results.filter((r) => r.isCorrect).length} / {results.length}
-              </span>
-            </div>
-            <button
-              onClick={handleRetry}
-              className="text-sm text-muted-foreground transition-colors hover:text-primary"
-            >
-              重新答题
-            </button>
-          </div>
-          <div className="space-y-4">
-            {results.map((r) => (
-              <div
-                key={r.index}
-                className={cn(
-                  "rounded-lg border p-5",
-                  r.isCorrect ? "border-green-500/30" : "border-red-500/30"
-                )}
-              >
-                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                  <span
-                    className={cn(
-                      "rounded px-1.5 py-0.5 font-medium",
-                      r.isCorrect ? "bg-green-500/10 text-green-600" : "bg-red-500/10 text-red-600"
-                    )}
-                  >
-                    {r.isCorrect ? "✓ 正确" : "✗ 错误"}
-                  </span>
-                  <span>第 {r.index + 1} 题</span>
-                </div>
-                <p className="mb-2 text-sm">{r.question}</p>
-                <div className="space-y-1 text-sm">
-                  {!r.isCorrect && (
-                    <p>
-                      <span className="text-muted-foreground">你的答案：</span>
-                      <span className="text-red-600">{r.userAnswer ?? "未作答"}</span>
-                    </p>
-                  )}
-                  <p>
-                    <span className="text-muted-foreground">正确答案：</span>
-                    <span className={r.isCorrect ? "text-green-600" : "text-foreground"}>
-                      {r.correctAnswer}
-                    </span>
-                  </p>
-                  {r.explanation && (
-                    <p className="mt-2 rounded-md bg-muted p-2.5 leading-relaxed text-muted-foreground">
-                      {r.explanation}
-                    </p>
-                  )}
-                  <p className="mt-1">
-                    <Link
-                      href={`/notes/${encodeSegment(r.noteSlug)}`}
-                      className="text-xs text-primary transition-colors hover:text-primary/80"
-                    >
-                      查看笔记 →
-                    </Link>
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+          <Card className="mb-6">
+            <Space className="w-full justify-between">
+              <Space direction="vertical">
+                <Text strong>正确率：{rate}%</Text>
+                <Text type="secondary">{correctCount} / {results.length}</Text>
+              </Space>
+              <Progress type="circle" percent={rate} size={72} />
+              <Button onClick={handleRetry}>重新答题</Button>
+            </Space>
+          </Card>
+          <Space direction="vertical" size="middle" className="w-full">
+            {results.map(renderResult)}
+          </Space>
         </div>
       )}
 
       {history.length > 0 && (
-        <div className="mt-12 border-t border-border pt-8">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-lg font-semibold">历史记录</h2>
-            <span className="text-xs text-muted-foreground">共 {historyTotal} 次</span>
-          </div>
-          <ul className="space-y-1">
-            {history.map((h) => {
-              const expanded = expandedId === h.id;
-              const displayDate = `${h.date.slice(0, 4)}年${Number(h.date.slice(5, 7))}月${Number(h.date.slice(8, 10))}日`;
-              return (
-                <li key={h.id}>
-                  <button
-                    onClick={() => toggleExpand(h.id)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted"
-                  >
-                    <span className="text-sm">{displayDate}</span>
-                    <span className="text-sm text-muted-foreground">
-                      {h.status === "submitted"
-                        ? `${h.correctCount} / ${h.questionCount}`
-                        : "未完成"}
-                    </span>
-                    <span className="text-xs text-muted-foreground transition-colors group-hover:text-primary">
-                      {expanded ? "收起 ▲" : "展开 ▼"}
-                    </span>
-                  </button>
-                  {expanded && (
-                    <div className="mt-2 space-y-4 rounded-lg border border-border bg-muted/30 p-4">
-                      {expanding ? (
-                        <p className="py-4 text-center text-sm text-muted-foreground">加载中……</p>
-                      ) : (
-                        expandedResults.map((r) => (
-                          <div
-                            key={r.index}
-                            className={cn(
-                              "rounded-lg border p-4",
-                              r.isCorrect ? "border-green-500/30" : "border-red-500/30"
-                            )}
-                          >
-                            <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                              <span
-                                className={cn(
-                                  "rounded px-1.5 py-0.5 font-medium",
-                                  r.isCorrect ? "bg-green-500/10 text-green-600" : "bg-red-500/10 text-red-600"
-                                )}
-                              >
-                                {r.isCorrect ? "✓ 正确" : "✗ 错误"}
-                              </span>
-                              <span>第 {r.index + 1} 题</span>
-                            </div>
-                            <p className="mb-2 text-sm">{r.question}</p>
-                            <div className="space-y-1 text-sm">
-                              {!r.isCorrect && (
-                                <p>
-                                  <span className="text-muted-foreground">你的答案：</span>
-                                  <span className="text-red-600">{r.userAnswer ?? "未作答"}</span>
-                                </p>
-                              )}
-                              <p>
-                                <span className="text-muted-foreground">正确答案：</span>
-                                <span className={r.isCorrect ? "text-green-600" : "text-foreground"}>
-                                  {r.correctAnswer}
-                                </span>
-                              </p>
-                              {r.explanation && (
-                                <p className="mt-2 rounded-md bg-muted p-2.5 leading-relaxed text-muted-foreground">
-                                  {r.explanation}
-                                </p>
-                              )}
-                              <p className="mt-1">
-                                <Link
-                                  href={`/notes/${encodeSegment(r.noteSlug)}`}
-                                  className="text-xs text-primary transition-colors hover:text-primary/80"
-                                >
-                                  查看笔记 →
-                                </Link>
-                              </p>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-
+        <div className="mt-10">
+          <Divider />
+          <Space className="mb-4 w-full justify-between">
+            <Title level={4} className="!mb-0">历史记录</Title>
+            <Text type="secondary">共 {historyTotal} 次</Text>
+          </Space>
+          <Collapse
+            items={history.map((h) => ({
+              key: h.id,
+              label: (
+                <Space className="w-full justify-between">
+                  <Text>{`${h.date.slice(0, 4)}年${Number(h.date.slice(5, 7))}月${Number(h.date.slice(8, 10))}日`}</Text>
+                  <Text type="secondary">
+                    {h.status === "submitted" ? `${h.correctCount} / ${h.questionCount}` : "未完成"}
+                  </Text>
+                </Space>
+              ),
+              children: expanding && expandedId === h.id ? (
+                <div className="py-4 text-center"><Spin /></div>
+              ) : expandedResults.length ? (
+                <Space direction="vertical" size="middle" className="w-full">
+                  {expandedResults.map(renderResult)}
+                </Space>
+              ) : (
+                <Empty description="暂无记录" />
+              ),
+            }))}
+            onChange={(key) => {
+              if (key) toggleExpand(String(key));
+              else setExpandedId(null);
+            }}
+          />
           {historyTotal > 10 && (
-            <div className="mt-4 flex items-center justify-center gap-4 text-sm">
-              <button
-                onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                disabled={historyPage <= 1}
-                className="rounded-md border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                上一页
-              </button>
-              <span className="text-muted-foreground">
-                第 {historyPage} / {Math.ceil(historyTotal / 10)} 页
-              </span>
-              <button
-                onClick={() => setHistoryPage((p) => p + 1)}
-                disabled={historyPage >= Math.ceil(historyTotal / 10)}
-                className="rounded-md border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                下一页
-              </button>
+            <div className="mt-4 flex justify-center">
+              <Pagination
+                current={historyPage}
+                pageSize={10}
+                total={historyTotal}
+                onChange={setHistoryPage}
+                showSizeChanger={false}
+              />
             </div>
           )}
         </div>

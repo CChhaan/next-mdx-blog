@@ -8,6 +8,13 @@ export type QuizItem = {
   question: string;
   options?: string[];
   correctAnswer: string;
+  kind?: "comprehensive" | "point";
+};
+
+export type PracticeOptions = {
+  count: number;
+  mode: "comprehensive" | "point" | "mixed";
+  compRatio: number;
 };
 
 export type PracticeRecord = {
@@ -19,6 +26,7 @@ export type PracticeRecord = {
   status: "pending" | "submitted";
   quiz: QuizItem[];
   createdAt: string;
+  options?: PracticeOptions;
 };
 
 export type AnswerRow = {
@@ -142,7 +150,8 @@ export async function createPracticeRecord(
   id: string,
   date: string,
   noteSlugs: string[],
-  quiz: QuizItem[]
+  quiz: QuizItem[],
+  options?: PracticeOptions
 ): Promise<void> {
   await ensureSchema();
   await getDb().execute({
@@ -150,14 +159,23 @@ export async function createPracticeRecord(
       INSERT INTO practice_records (id, date, note_slugs, question_count, quiz_json, status)
       VALUES (?, ?, ?, ?, ?, 'pending')
     `,
-    args: [
-      id,
-      date,
-      JSON.stringify(noteSlugs),
-      quiz.length,
-      JSON.stringify(quiz),
-    ],
+    args: [id, date, JSON.stringify(noteSlugs), quiz.length, JSON.stringify(quiz)],
   });
+  if (options) {
+    await getDb().execute({
+      sql: `INSERT INTO practice_options (record_id, options_json) VALUES (?, ?)
+            ON CONFLICT(record_id) DO UPDATE SET options_json = excluded.options_json`,
+      args: [id, JSON.stringify(options)],
+    });
+  }
+}
+
+/** 删除一份练习记录（重新生成时用），连带答案与配置 */
+export async function deletePracticeRecord(id: string): Promise<void> {
+  await ensureSchema();
+  await getDb().execute({ sql: "DELETE FROM practice_options WHERE record_id = ?", args: [id] });
+  await getDb().execute({ sql: "DELETE FROM practice_answers WHERE record_id = ?", args: [id] });
+  await getDb().execute({ sql: "DELETE FROM practice_records WHERE id = ?", args: [id] });
 }
 
 export async function getAnswers(recordId: string): Promise<AnswerRow[]> {

@@ -1,6 +1,7 @@
 import "server-only";
-import { getPosts } from "@/lib/content";
 import { chatCompletion } from "@/lib/ai/client";
+import { hasEmbedding, embed, cosine } from "@/lib/ai/embedding";
+import { getAllPoints, type KnowledgePoint } from "@/lib/points-db";
 import {
   getTodayRecord,
   createPracticeRecord,
@@ -9,11 +10,11 @@ import {
   gradeAndUpdate,
   getAllNotePracticeStats,
   getRecentPracticedSlugs,
-  difficultyFromStats,
   getRecord,
+  deletePracticeRecord,
   todayLocalDate,
   type QuizItem,
-  type NotePracticeStats,
+  type PracticeOptions,
 } from "@/lib/practice-db";
 
 const EXAM_REFERENCE = `
@@ -26,20 +27,21 @@ const EXAM_REFERENCE = `
 - RHCE：系统管理、服务配置应用题
 `;
 
-const SYSTEM_PROMPT = `你是一位精通计算机技术的资深教师，正在根据学生的个人笔记出题帮助学生巩固知识。
+const BASE_SYSTEM_PROMPT = `你是一位精通计算机技术的资深教师，正在根据学生的个人笔记考点出题帮助学生巩固知识。
 
 ${EXAM_REFERENCE}
 
 出题要求：
-1. 题目必须严格基于提供的笔记内容，不得超出笔记范围（超纲即为错误）
-2. 混合出题：选择题（概念理解）、填空题（精确记忆）、应用题（场景分析/计算/配置）
-3. 每道题标注难度等级（basic/medium/hard），应用和计算题优先
-4. 选择题提供 4 个选项（仅写选项内容本身，不要加 A./B./C./D. 等字母前缀），只有一个正确
-5. 应用题要有实际场景，如"假设你正在配置一个系统……"
-6. 应用题答案需简洁具体，控制在 50 字以内
-7. 每道题标注引用自哪篇笔记（用 slug 标识）
-8. 输出 JSON 格式：{ "quiz": [ { "index", "noteSlug", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }
-9. 其中 type 只能是 "choice"（选择题）、"fill"（填空题）、"app"（应用题）三者之一，务必使用英文缩写 "app" 表示应用题，不要输出 "application" 等其他写法`;
+1. 题目必须严格基于提供的考点，不得超出考点范围（超纲即为错误）
+2. 混合题型：选择题（概念理解）、填空题（精确记忆）、应用题（场景分析/计算/配置）
+3. 每道题标注难度（basic/medium/hard），应用和计算题优先
+4. 选择题提供 4 个选项（只写选项内容本身，不要加 A./B./C./D. 前缀），只有一个正确
+5. 应用题要有实际场景，如"假设你正在配置一个系统……"；材料里只有考点没有场景，场景需要你自己构造
+6. 应用题答案简洁具体，控制在 50 字以内
+7. 每道题标注引用自的 slug（取自素材中给出的 slug）
+8. 严格输出 JSON：{ "quiz": [ { "index", "noteSlug", "kind", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }
+9. kind 只能是 "comprehensive"（综合题）或 "point"（知识点题）；type 只能是 "choice"/"fill"/"app"
+10. 不要输出 markdown 代码块，只输出 JSON 本身`;
 
 const GRADE_SYSTEM_PROMPT = `你是一位严格的阅卷老师。根据学生笔记内容和标准答案，评判学生的回答是否正确，并给出解析。
 
@@ -51,11 +53,28 @@ const GRADE_SYSTEM_PROMPT = `你是一位严格的阅卷老师。根据学生笔
 5. 输出 JSON：{ "results": [ { "index", "isCorrect"(boolean), "correctAnswer", "explanation", "notePosition"(string) } ] }
 6. 每个结果对象的 index 必须与题目中给出的 index 一致，且 results 按题目顺序输出`;
 
+export type GenerateOptions = PracticeOptions & { force?: boolean };
+
+const DEFAULT_OPTIONS: GenerateOptions = {
+  count: 10,
+  mode: "mixed",
+  compRatio: 0.5,
+  force: false,
+};
+
 function normalizeQuizType(t: unknown): "choice" | "fill" | "app" {
   const s = String(t ?? "").toLowerCase();
   if (s === "choice" || s === "选择题") return "choice";
   if (s === "fill" || s === "填空" || s === "填空题") return "fill";
   return "app";
+}
+
+function parseJson(text: string): unknown {
+  let t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = t.indexOf("{");
+  const end = t.lastIndexOf("}");
+  if (start >= 0 && end > start) t = t.slice(start, end + 1);
+  return JSON.parse(t);
 }
 
 function pickRandom<T>(arr: T[], weights: number[], count: number): T[] {
@@ -83,96 +102,197 @@ function daysSince(dateStr: string | null): number {
   return Math.floor((now.getTime() - d.getTime()) / 86400000);
 }
 
-function selectNotesByDifficulty(
-  notes: { slug: string; title: string; content: string; category: string }[],
-  stats: NotePracticeStats[],
-  count: number
-): { slug: string; title: string; content: string; category: string }[] {
-  const statMap = new Map(stats.map((s) => [s.slug, s]));
-  const weights = notes.map((n) => {
-    const s = statMap.get(n.slug);
-    if (!s) return 1.5;
-    const rate = s.totalQuestions > 0 ? s.correctCount / s.totalQuestions : 0.5;
-    const days = daysSince(s.lastPracticeDate);
-    const accuracyWeight = (1 - rate) * 3;
-    const recencyWeight = Math.min(days / 30, 2);
-    const base = 0.5;
-    return base + accuracyWeight + recencyWeight;
-  });
-  return pickRandom(notes, weights, count);
+function checkTypeDistribution(quiz: QuizItem[], choiceMin: number, fillMin: number): boolean {
+  const choice = quiz.filter((q) => q.type === "choice").length;
+  const fill = quiz.filter((q) => q.type === "fill").length;
+  return choice >= choiceMin && fill >= fillMin;
+}
+
+async function generateBatch(params: {
+  size: number;
+  compGroups: KnowledgePoint[][];
+  pointItems: KnowledgePoint[];
+  compCount: number;
+  startIndex: number;
+  fallbackSlug: string;
+  knownSlugs: string[];
+}): Promise<QuizItem[]> {
+  const { size, compGroups, pointItems, compCount, startIndex, fallbackSlug, knownSlugs } = params;
+  const compBlock = compGroups
+    .map((g, i) => `【综合组${i + 1}】\n${g.map((p) => `- ${p.content}（slug: ${p.slug}${p.section ? " / " + p.section : ""}）`).join("\n")}`)
+    .join("\n\n");
+  const pointBlock = pointItems
+    .map((p, i) => `【考点${i + 1}｜slug: ${p.slug}${p.section ? " / " + p.section : ""}】\n${p.content}`)
+    .join("\n\n");
+
+  const choiceMin = Math.ceil(size * 0.3);
+  const fillMin = Math.ceil(size * 0.3);
+  const requirement = `本次共 ${size} 道题：前 ${compCount} 道为综合题（必须综合多组考点、自己构造场景），后 ${size - compCount} 道为知识点题（只考单条考点）。题型硬性要求：选择题至少 ${choiceMin} 道、填空题至少 ${fillMin} 道，其余为应用题。务必满足，否则视为失败。`;
+  const system = `${BASE_SYSTEM_PROMPT}\n\n【本次附加要求】\n${requirement}`;
+  const user = `【综合题素材（跨篇考点组）】\n${compBlock || "（无）"}\n\n【知识点题素材】\n${pointBlock || "（无）"}`;
+
+  const normalize = (raw: string): QuizItem[] => {
+    const parsed = parseJson(raw) as { quiz?: unknown };
+    const arr = Array.isArray(parsed.quiz) ? parsed.quiz : [];
+    return arr.slice(0, size).map((q, i) => {
+      const item = (q ?? {}) as Record<string, unknown>;
+      const inferredKind = startIndex + i < compCount ? "comprehensive" : "point";
+      const kind = item.kind === "comprehensive" || item.kind === "point" ? item.kind : inferredKind;
+      const rawSlug = String(item.noteSlug ?? fallbackSlug)
+        .replace(/^slug:\s*/i, "")
+        .split(/\s*\/\s*/)[0]
+        .trim();
+      const slug = knownSlugs.includes(rawSlug) ? rawSlug : fallbackSlug;
+      return {
+        index: startIndex + i,
+        noteSlug: slug,
+        kind,
+        type: normalizeQuizType(item.type),
+        question: String(item.question ?? ""),
+        options: Array.isArray(item.options) ? item.options.map(String) : undefined,
+        correctAnswer: String(item.correctAnswer ?? ""),
+      };
+    });
+  };
+
+  let raw = await chatCompletion(
+    [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    { temperature: 0.7, maxTokens: Math.max(4096, size * 450), responseFormat: "json_object" }
+  );
+  let quiz = normalize(raw);
+
+  if (!checkTypeDistribution(quiz, choiceMin, fillMin)) {
+    const feedback = `上次输出题型分布不达标：选择题 ${quiz.filter((q) => q.type === "choice").length} 道、填空题 ${quiz.filter((q) => q.type === "fill").length} 道。请严格按附加要求重新输出：选择题至少 ${choiceMin} 道、填空题至少 ${fillMin} 道。`;
+    raw = await chatCompletion(
+      [
+        { role: "system", content: system },
+        { role: "user", content: `${user}\n\n【纠正要求】\n${feedback}` },
+      ],
+      { temperature: 0.5, maxTokens: Math.max(4096, size * 450), responseFormat: "json_object" }
+    );
+    quiz = normalize(raw);
+  }
+  return quiz;
 }
 
 function buildDateId(): string {
   return todayLocalDate();
 }
 
-export async function getTodayQuiz(): Promise<{
+export async function getTodayQuiz(options: GenerateOptions = DEFAULT_OPTIONS): Promise<{
   record: Awaited<ReturnType<typeof getTodayRecord>>;
   isNew: boolean;
 }> {
   const existing = await getTodayRecord();
-  if (existing) return { record: existing, isNew: false };
+  if (existing && !options.force) return { record: existing, isNew: false };
+  if (existing && options.force) await deletePracticeRecord(existing.id);
 
-  const allPosts = await getPosts("notes");
-  const notes = allPosts
-    .filter((p) => !p.frontmatter.draft)
-    .map((p) => ({
-      slug: p.slug,
-      title: p.frontmatter.title,
-      content: p.content,
-      category: p.frontmatter.category ?? "",
-    }));
-
-  if (notes.length === 0) throw new Error("没有可用的笔记");
-
-  const stats = await getAllNotePracticeStats();
-
-  const recentPracticed = await getRecentPracticedSlugs(3);
-  const candidates = notes.filter((n) => !recentPracticed.includes(n.slug));
-  const pool = candidates.length >= 3 ? candidates : notes;
-  const selected = selectNotesByDifficulty(pool, stats, Math.min(5, pool.length));
-
-  const notesBlock = selected
-    .map((n) => `【笔记：${n.title}（slug: ${n.slug}）】\n${n.content}`)
-    .join("\n\n");
-
-  const difficultyMap = difficultyFromStats(stats);
-
-  const difficultyBlock = selected
-    .map((n) => {
-      const level = difficultyMap.get(n.slug) ?? "medium";
-      return `- ${n.slug}：当前难度 ${level === "basic" ? "基础" : level === "hard" ? "困难" : "中等"}，请出难度${level === "basic" ? "较低、巩固概念" : level === "hard" ? "较高、综合应用" : "适中、理解应用"}的题`;
-    })
-    .join("\n");
-
-  const raw = await chatCompletion(
-    [
-      { role: "system", content: SYSTEM_PROMPT },
-      {
-        role: "user",
-        content: `请基于以下笔记内容生成 10 道练习题（混合选择题、填空题、应用题）：\n\n${notesBlock}\n\n【各笔记的目标难度】\n${difficultyBlock}`,
-      },
-    ],
-    { temperature: 0.8, responseFormat: "json_object" }
-  );
-
-  let parsed: { quiz: QuizItem[] };
-  try {
-    parsed = JSON.parse(raw) as { quiz: QuizItem[] };
-  } catch {
-    throw new Error("AI 返回的题目格式异常，请重试");
+  const allPoints = await getAllPoints();
+  if (allPoints.length === 0) {
+    throw new Error("还没有考点，请先在「知识点」页面拆分笔记");
   }
 
-  const quiz = (parsed.quiz ?? []).slice(0, 10).map((q, i) => ({
-    ...q,
-    index: i,
-    type: normalizeQuizType(q.type),
-  }));
+  const stats = await getAllNotePracticeStats();
+  const recent = await getRecentPracticedSlugs(3);
+  const usable = allPoints.filter((p) => !recent.includes(p.slug));
+  const pool = usable.length >= 10 ? usable : allPoints;
+
+  const bySlug = new Map<string, KnowledgePoint[]>();
+  for (const p of pool) {
+    if (!bySlug.has(p.slug)) bySlug.set(p.slug, []);
+    bySlug.get(p.slug)!.push(p);
+  }
+  const slugs = [...bySlug.keys()];
+  const statMap = new Map(stats.map((s) => [s.slug, s]));
+  const weights = slugs.map((slug) => {
+    const s = statMap.get(slug);
+    if (!s) return 1.5;
+    const rate = s.totalQuestions > 0 ? s.correctCount / s.totalQuestions : 0.5;
+    return 0.5 + (1 - rate) * 3 + Math.min(daysSince(s.lastPracticeDate) / 30, 2);
+  });
+  const pickedSlugs = pickRandom(slugs, weights, Math.min(slugs.length, 8));
+
+  const count = Math.max(1, Math.min(100, Number(options.count) || 10));
+  const mode = options.mode ?? "mixed";
+  const compRatio = Math.max(0, Math.min(1, Number(options.compRatio) || 0));
+  const compCount = mode === "comprehensive" ? count : mode === "point" ? 0 : Math.round(count * compRatio);
+  const pointCount = count - compCount;
+
+  // 有 EMBEDDING_API_KEY 时：一次向量化全部考点，按语义相似度找跨篇相关考点组
+  let vectors: number[][] | null = null;
+  if (hasEmbedding() && compCount > 0) {
+    try {
+      vectors = await embed(pool.map((p) => p.content));
+    } catch {
+      vectors = null; // 向量服务不可用则自动降级
+    }
+  }
+
+  const compGroups: KnowledgePoint[][] = [];
+  for (let i = 0; i < compCount; i++) {
+    const seedSlug = pickedSlugs[i % pickedSlugs.length];
+    const seedPts = bySlug.get(seedSlug) ?? [];
+    const seed = seedPts[i % seedPts.length];
+    if (!seed) continue;
+    const group: KnowledgePoint[] = [seed];
+
+    if (vectors) {
+      const seedIdx = pool.findIndex((p) => p.slug === seed.slug && p.idx === seed.idx);
+      if (seedIdx >= 0) {
+        const ranked = pool
+          .map((p, j) => ({ p, score: cosine(vectors![seedIdx], vectors![j]) }))
+          .filter((x) => x.p.slug !== seed.slug)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 2)
+          .map((x) => x.p);
+        group.push(...ranked);
+      }
+    }
+    // 向量不可用或结果不足时，降级为从不同笔记各取一条
+    if (group.length < 2) {
+      for (let j = 1; j < 3; j++) {
+        const s = pickedSlugs[(i * 2 + j) % pickedSlugs.length];
+        const pts = bySlug.get(s) ?? [];
+        const p = pts[(i + j) % pts.length];
+        if (p && p.slug !== seed.slug) group.push(p);
+      }
+    }
+    compGroups.push(group.slice(0, 3));
+  }
+
+  const pointItems: KnowledgePoint[] = [];
+  for (let i = 0; i < pointCount; i++) {
+    const slug = pickedSlugs[i % pickedSlugs.length];
+    const pts = bySlug.get(slug) ?? [];
+    if (pts.length) pointItems.push(pts[(i * 3) % pts.length]);
+  }
+
+  const quiz: QuizItem[] = [];
+  for (let start = 0; start < count; start += 10) {
+    const size = Math.min(10, count - start);
+    const batch = await generateBatch({
+      size,
+      compGroups: compGroups.slice(start, start + size),
+      pointItems: pointItems.slice(start, start + size),
+      compCount: Math.max(0, Math.min(size, compCount - start)),
+      startIndex: start,
+      fallbackSlug: pickedSlugs[0] ?? "unknown",
+      knownSlugs: pickedSlugs,
+    });
+    quiz.push(...batch);
+  }
+
   const dateId = buildDateId();
   const recordId = `${dateId}-${Date.now().toString(36)}`;
-  const noteSlugs = selected.map((n) => n.slug);
-
-  await createPracticeRecord(recordId, dateId, noteSlugs, quiz);
+  const noteSlugs = [...new Set(quiz.map((q) => q.noteSlug))];
+  await createPracticeRecord(recordId, dateId, noteSlugs, quiz, {
+    count,
+    mode,
+    compRatio,
+  });
   await batchInsertAnswers(recordId, quiz);
 
   return { record: await getTodayRecord(), isNew: true };
@@ -197,7 +317,7 @@ export async function submitAndGrade(
       { role: "system", content: GRADE_SYSTEM_PROMPT },
       {
         role: "user",
-        content: `请评判以下 10 道题的答案：\n\n【题目与标准答案】\n${quizJson}\n\n【用户答案】\n${answersJson}`,
+        content: `请评判以下 ${record.quiz.length} 道题的答案：\n\n【题目与标准答案】\n${quizJson}\n\n【用户答案】\n${answersJson}`,
       },
     ],
     { temperature: 0.3, responseFormat: "json_object" }
@@ -210,7 +330,7 @@ export async function submitAndGrade(
     throw new Error("AI 判卷结果格式异常，请重试");
   }
 
-  const results = (parsed.results ?? []).slice(0, 10);
+  const results = (parsed.results ?? []).slice(0, record.quiz.length);
   const enrichedResults = results.map((r, i) => ({
     index: i,
     question: record.quiz[i]?.question ?? "",

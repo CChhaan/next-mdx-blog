@@ -81,6 +81,28 @@ export function ensureSchema(): Promise<void> {
           explanation    TEXT,
           FOREIGN KEY (record_id) REFERENCES practice_records(id)
         );
+
+        CREATE TABLE IF NOT EXISTS note_points (
+          slug       TEXT NOT NULL,
+          idx        INTEGER NOT NULL,
+          content    TEXT NOT NULL,
+          type       TEXT NOT NULL,
+          section    TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (slug, idx)
+        );
+
+        CREATE TABLE IF NOT EXISTS note_point_meta (
+          slug        TEXT PRIMARY KEY,
+          source_hash TEXT NOT NULL,
+          point_count INTEGER NOT NULL DEFAULT 0,
+          split_at    TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS practice_options (
+          record_id    TEXT PRIMARY KEY,
+          options_json TEXT NOT NULL
+        );
         `
       )
       .then(() => undefined);

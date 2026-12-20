@@ -35,6 +35,7 @@ export const siteConfig = {
     { href: "/labels", label: "标签·分类" },
     { href: "/archive", label: "归档" },
     { href: "/practice", label: "练习" },
+    { href: "/knowledge", label: "知识点" },
   ] satisfies NavItem[],
 
   /** 社交链接 */
