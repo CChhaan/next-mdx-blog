@@ -9,6 +9,7 @@ import {
   Empty,
   List,
   message,
+  Progress,
   Space,
   Spin,
   Tag,
@@ -34,6 +35,11 @@ export function KnowledgeClient({ initialStatuses }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [loadingPoints, setLoadingPoints] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
 
   const refresh = useCallback(async () => {
@@ -90,33 +96,51 @@ export function KnowledgeClient({ initialStatuses }: Props) {
   );
 
   const doSplitAll = useCallback(async () => {
+    const targets = items.filter((i) => i.needsResplit);
+    if (targets.length === 0) {
+      messageApi.info("所有笔记都是最新的，无需拆分");
+      return;
+    }
     setBusy("__all__");
     setError("");
-    try {
-      const res = await fetch("/api/knowledge/split-all", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      const json = (await res.json()) as {
-        ok: boolean;
-        error?: string;
-        data?: { processed: number; succeeded: number; totalPoints: number };
-      };
-      if (json.ok && json.data) {
-        messageApi.success(
-          `处理 ${json.data.processed} 篇，成功 ${json.data.succeeded} 篇，共 ${json.data.totalPoints} 条考点`
-        );
-        await refresh();
-      } else {
-        setError("批量拆分失败：" + (json.error ?? "未知错误"));
+    setBatchProgress({ current: 0, total: targets.length, label: "准备中…" });
+
+    let succeeded = 0;
+    let totalPoints = 0;
+    const failed: string[] = [];
+
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      setBatchProgress({ current: i, total: targets.length, label: target.title });
+      try {
+        const res = await fetch("/api/knowledge/split", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug: target.slug, force: false }),
+        });
+        const json = (await res.json()) as {
+          ok: boolean;
+          data?: { count: number };
+        };
+        if (json.ok && json.data) {
+          succeeded++;
+          totalPoints += json.data.count;
+        } else {
+          failed.push(target.title);
+        }
+      } catch {
+        failed.push(target.title);
       }
-    } catch {
-      setError("请求失败，请重试");
-    } finally {
-      setBusy(null);
     }
-  }, [refresh, messageApi]);
+
+    setBatchProgress(null);
+    setBusy(null);
+    messageApi.success(
+      `完成：成功 ${succeeded} 篇，共 ${totalPoints} 条考点` +
+        (failed.length ? `；失败 ${failed.length} 篇：${failed.slice(0, 3).join("、")}` : "")
+    );
+    await refresh();
+  }, [items, refresh, messageApi]);
 
   const done = items.filter((i) => !i.needsResplit).length;
 
@@ -132,10 +156,21 @@ export function KnowledgeClient({ initialStatuses }: Props) {
         <Alert type="error" message={error} closable onClose={() => setError("")} className="mb-4" />
       )}
 
-      <Space className="mb-6">
+      <Space direction="vertical" size="middle" className="mb-6 w-full">
         <Button type="primary" loading={busy === "__all__"} onClick={doSplitAll}>
           批量拆分（仅处理未拆分 / 已变更）
         </Button>
+        {batchProgress && (
+          <div className="w-full">
+            <Text type="secondary">
+              {batchProgress.label}（{batchProgress.current}/{batchProgress.total}）
+            </Text>
+            <Progress
+              percent={Math.round((batchProgress.current / batchProgress.total) * 100)}
+              status="active"
+            />
+          </div>
+        )}
       </Space>
 
       <Card styles={{ body: { padding: 12 } }}>
