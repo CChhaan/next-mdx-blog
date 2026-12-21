@@ -196,16 +196,23 @@ export function KnowledgeClient({ initialStatuses }: Props) {
               </Space>
             ),
             extra: (
-              <Button
-                size="small"
-                loading={busy === it.slug}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  doSplit(it.slug, it.pointCount > 0);
-                }}
-              >
-                {it.pointCount > 0 ? "重新拆分" : "拆分"}
-              </Button>
+              <Space size={4} onClick={(e) => e.stopPropagation()}>
+                <Button
+                  size="small"
+                  type="link"
+                  href={`/notes/${encodeURIComponent(it.slug)}`}
+                  target="_blank"
+                >
+                  查看笔记
+                </Button>
+                <Button
+                  size="small"
+                  loading={busy === it.slug}
+                  onClick={() => doSplit(it.slug, it.pointCount > 0)}
+                >
+                  {it.pointCount > 0 ? "重新拆分" : "拆分"}
+                </Button>
+              </Space>
             ),
             children:
               loadingPoints === it.slug ? (
