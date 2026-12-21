@@ -15,9 +15,37 @@ import "server-only";
 const BASE = process.env.EMBEDDING_BASE_URL ?? "https://api.siliconflow.cn/v1";
 const KEY = process.env.EMBEDDING_API_KEY ?? "";
 const MODEL = process.env.EMBEDDING_MODEL ?? "BAAI/bge-m3";
+const RERANK_MODEL = process.env.RERANK_MODEL ?? "BAAI/bge-reranker-v2-m3";
 
 export function hasEmbedding(): boolean {
   return KEY.length > 0;
+}
+
+export function hasRerank(): boolean {
+  return KEY.length > 0 && RERANK_MODEL.length > 0;
+}
+
+/** 对候选文本按与 query 的相关度精排，返回按相关度排序的原始下标 */
+export async function rerank(
+  query: string,
+  documents: string[],
+  topN: number
+): Promise<number[]> {
+  if (!KEY || documents.length === 0) return [];
+  const res = await fetch(`${BASE}/rerank`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
+    body: JSON.stringify({
+      model: RERANK_MODEL,
+      query,
+      documents,
+      return_documents: false,
+      top_n: topN,
+    }),
+  });
+  if (!res.ok) throw new Error(`Rerank API ${res.status}: ${await res.text()}`);
+  const json = (await res.json()) as { results: { index: number }[] };
+  return json.results.map((r) => Number(r.index));
 }
 
 export async function embed(texts: string[]): Promise<number[][]> {

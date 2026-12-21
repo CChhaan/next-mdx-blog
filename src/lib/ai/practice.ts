@@ -1,6 +1,6 @@
 import "server-only";
 import { chatCompletion } from "@/lib/ai/client";
-import { hasEmbedding, embed, cosine } from "@/lib/ai/embedding";
+import { hasEmbedding, hasRerank, embed, cosine, rerank } from "@/lib/ai/embedding";
 import { getAllPoints, type KnowledgePoint } from "@/lib/points-db";
 import {
   getTodayRecord,
@@ -242,13 +242,25 @@ export async function getTodayQuiz(options: GenerateOptions = DEFAULT_OPTIONS): 
     if (vectors) {
       const seedIdx = pool.findIndex((p) => p.slug === seed.slug && p.idx === seed.idx);
       if (seedIdx >= 0) {
-        const ranked = pool
+        // embedding 粗排：先取语义最相近的若干条候选
+        const coarse = pool
           .map((p, j) => ({ p, score: cosine(vectors![seedIdx], vectors![j]) }))
           .filter((x) => x.p.slug !== seed.slug)
           .sort((a, b) => b.score - a.score)
-          .slice(0, 2)
+          .slice(0, 8)
           .map((x) => x.p);
-        group.push(...ranked);
+        let picked = coarse.slice(0, 2);
+        // rerank 精排：对候选按与种子考点的相关性重新排序
+        if (hasRerank() && coarse.length > 0) {
+          try {
+            const indices = await rerank(seed.content, coarse.map((p) => p.content), 2);
+            const refined = indices.map((i) => coarse[i]).filter(Boolean);
+            if (refined.length) picked = refined;
+          } catch {
+            // rerank 不可用时保留 embedding 粗排结果
+          }
+        }
+        group.push(...picked);
       }
     }
     // 向量不可用或结果不足时，降级为从不同笔记各取一条
