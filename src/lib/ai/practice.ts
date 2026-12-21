@@ -1,7 +1,7 @@
 import "server-only";
 import { chatCompletion } from "@/lib/ai/client";
-import { hasEmbedding, hasRerank, embed, cosine, rerank } from "@/lib/ai/embedding";
-import { getAllPoints, type KnowledgePoint } from "@/lib/points-db";
+import { hasEmbedding, hasRerank, cosine, rerank } from "@/lib/ai/embedding";
+import { getAllPoints, updatePointStats, type KnowledgePoint } from "@/lib/points-db";
 import {
   getTodayRecord,
   createPracticeRecord,
@@ -38,8 +38,8 @@ ${EXAM_REFERENCE}
 4. 选择题提供 4 个选项（只写选项内容本身，不要加 A./B./C./D. 前缀），只有一个正确
 5. 应用题要有实际场景，如"假设你正在配置一个系统……"；材料里只有考点没有场景，场景需要你自己构造
 6. 应用题答案简洁具体，控制在 50 字以内
-7. 每道题标注引用自的 slug（取自素材中给出的 slug）
-8. 严格输出 JSON：{ "quiz": [ { "index", "noteSlug", "kind", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }
+7. 每道题必须标注它使用了哪些知识点 ID（从素材中给出的 [id] 原样抄写，不要编造）
+8. 严格输出 JSON：{ "quiz": [ { "index", "noteSlug", "kind", "knowledgePointIds", "type", "question", "options"(choice时), "difficulty", "correctAnswer" } ] }
 9. kind 只能是 "comprehensive"（综合题）或 "point"（知识点题）；type 只能是 "choice"/"fill"/"app"
 10. 不要输出 markdown 代码块，只输出 JSON 本身`;
 
@@ -77,13 +77,14 @@ function parseJson(text: string): unknown {
   return JSON.parse(t);
 }
 
-function pickRandom<T>(arr: T[], weights: number[], count: number): T[] {
+function pickWeighted<T>(items: T[], weights: number[], count: number): T[] {
   const total = weights.reduce((s, w) => s + w, 0);
+  if (total <= 0) return items.slice(0, count);
   const picked = new Set<number>();
-  const limit = Math.min(count, arr.length);
+  const limit = Math.min(count, items.length);
   while (picked.size < limit) {
     let r = Math.random() * total;
-    for (let i = 0; i < arr.length; i++) {
+    for (let i = 0; i < items.length; i++) {
       if (picked.has(i)) continue;
       r -= weights[i];
       if (r <= 0) {
@@ -92,20 +93,13 @@ function pickRandom<T>(arr: T[], weights: number[], count: number): T[] {
       }
     }
   }
-  return [...picked].map((i) => arr[i]);
+  return [...picked].map((i) => items[i]);
 }
 
-function daysSince(dateStr: string | null): number {
-  if (!dateStr) return 999;
-  const d = new Date(dateStr);
-  const now = new Date();
-  return Math.floor((now.getTime() - d.getTime()) / 86400000);
-}
-
-function checkTypeDistribution(quiz: QuizItem[], choiceMin: number, fillMin: number): boolean {
-  const choice = quiz.filter((q) => q.type === "choice").length;
-  const fill = quiz.filter((q) => q.type === "fill").length;
-  return choice >= choiceMin && fill >= fillMin;
+function pointWeight(p: KnowledgePoint): number {
+  const wrongRate = p.askedCount > 0 ? p.wrongCount / p.askedCount : 0.5;
+  // 错得多、没考过的优先；基础分保证每个点都有机会
+  return 1 + wrongRate * 4 + (p.askedCount === 0 ? 1 : 0);
 }
 
 async function generateBatch(params: {
@@ -115,15 +109,13 @@ async function generateBatch(params: {
   compCount: number;
   startIndex: number;
   fallbackSlug: string;
-  knownSlugs: string[];
+  knownIds: string[];
 }): Promise<QuizItem[]> {
-  const { size, compGroups, pointItems, compCount, startIndex, fallbackSlug, knownSlugs } = params;
-  const compBlock = compGroups
-    .map((g, i) => `【综合组${i + 1}】\n${g.map((p) => `- ${p.content}（slug: ${p.slug}${p.section ? " / " + p.section : ""}）`).join("\n")}`)
-    .join("\n\n");
-  const pointBlock = pointItems
-    .map((p, i) => `【考点${i + 1}｜slug: ${p.slug}${p.section ? " / " + p.section : ""}】\n${p.content}`)
-    .join("\n\n");
+  const { size, compGroups, pointItems, compCount, startIndex, fallbackSlug, knownIds } = params;
+  const fmt = (group: KnowledgePoint[]) =>
+    group.map((p) => `- [${p.id}] ${p.content}（slug: ${p.slug}${p.section ? " / " + p.section : ""}）`).join("\n");
+  const compBlock = compGroups.map((g, i) => `【综合组${i + 1}】\n${fmt(g)}`).join("\n\n");
+  const pointBlock = pointItems.map((p, i) => `【知识点${i + 1}｜slug: ${p.slug}】\n- [${p.id}] ${p.content}`).join("\n\n");
 
   const choiceMin = Math.ceil(size * 0.3);
   const fillMin = Math.ceil(size * 0.3);
@@ -142,11 +134,14 @@ async function generateBatch(params: {
         .replace(/^slug:\s*/i, "")
         .split(/\s*\/\s*/)[0]
         .trim();
-      const slug = knownSlugs.includes(rawSlug) ? rawSlug : fallbackSlug;
+      const ids = Array.isArray(item.knowledgePointIds)
+        ? item.knowledgePointIds.map(String).filter((id) => knownIds.includes(id))
+        : [];
       return {
         index: startIndex + i,
-        noteSlug: slug,
+        noteSlug: rawSlug && knownIds.some((k) => k.startsWith(rawSlug + "#")) ? rawSlug : fallbackSlug,
         kind,
+        knowledgePointIds: [...new Set(ids)],
         type: normalizeQuizType(item.type),
         question: String(item.question ?? ""),
         options: Array.isArray(item.options) ? item.options.map(String) : undefined,
@@ -156,22 +151,18 @@ async function generateBatch(params: {
   };
 
   let raw = await chatCompletion(
-    [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ],
-    { temperature: 0.7, maxTokens: Math.max(4096, size * 450), responseFormat: "json_object" }
+    [{ role: "system", content: system }, { role: "user", content: user }],
+    { temperature: 0.7, maxTokens: Math.max(4096, size * 500), responseFormat: "json_object" }
   );
   let quiz = normalize(raw);
 
-  if (!checkTypeDistribution(quiz, choiceMin, fillMin)) {
-    const feedback = `上次输出题型分布不达标：选择题 ${quiz.filter((q) => q.type === "choice").length} 道、填空题 ${quiz.filter((q) => q.type === "fill").length} 道。请严格按附加要求重新输出：选择题至少 ${choiceMin} 道、填空题至少 ${fillMin} 道。`;
+  const choice = quiz.filter((q) => q.type === "choice").length;
+  const fill = quiz.filter((q) => q.type === "fill").length;
+  if (choice < choiceMin || fill < fillMin) {
+    const feedback = `上次输出题型分布不达标：选择题 ${choice} 道、填空题 ${fill} 道。请严格按要求重新输出：选择题至少 ${choiceMin} 道、填空题至少 ${fill} 道，并保留每题的 knowledgePointIds。`;
     raw = await chatCompletion(
-      [
-        { role: "system", content: system },
-        { role: "user", content: `${user}\n\n【纠正要求】\n${feedback}` },
-      ],
-      { temperature: 0.5, maxTokens: Math.max(4096, size * 450), responseFormat: "json_object" }
+      [{ role: "system", content: system }, { role: "user", content: `${user}\n\n【纠正要求】\n${feedback}` }],
+      { temperature: 0.5, maxTokens: Math.max(4096, size * 500), responseFormat: "json_object" }
     );
     quiz = normalize(raw);
   }
@@ -191,14 +182,12 @@ export async function getTodayQuiz(options: GenerateOptions = DEFAULT_OPTIONS): 
   if (existing && options.force) await deletePracticeRecord(existing.id);
 
   const allPoints = await getAllPoints();
-  if (allPoints.length === 0) {
-    throw new Error("还没有考点，请先在「知识点」页面拆分笔记");
-  }
+  if (allPoints.length === 0) throw new Error("还没有考点，请先在「知识点」页面拆分笔记");
 
-  const stats = await getAllNotePracticeStats();
   const recent = await getRecentPracticedSlugs(3);
   const usable = allPoints.filter((p) => !recent.includes(p.slug));
   const pool = usable.length >= 10 ? usable : allPoints;
+  const weights = pool.map(pointWeight);
 
   const bySlug = new Map<string, KnowledgePoint[]>();
   for (const p of pool) {
@@ -206,14 +195,11 @@ export async function getTodayQuiz(options: GenerateOptions = DEFAULT_OPTIONS): 
     bySlug.get(p.slug)!.push(p);
   }
   const slugs = [...bySlug.keys()];
-  const statMap = new Map(stats.map((s) => [s.slug, s]));
-  const weights = slugs.map((slug) => {
-    const s = statMap.get(slug);
-    if (!s) return 1.5;
-    const rate = s.totalQuestions > 0 ? s.correctCount / s.totalQuestions : 0.5;
-    return 0.5 + (1 - rate) * 3 + Math.min(daysSince(s.lastPracticeDate) / 30, 2);
+  const slugWeights = slugs.map((s) => {
+    const pts = bySlug.get(s)!;
+    return pts.reduce((sum, p) => sum + weights[pool.indexOf(p)], 0) / pts.length;
   });
-  const pickedSlugs = pickRandom(slugs, weights, Math.min(slugs.length, 8));
+  const pickedSlugs = pickWeighted(slugs, slugWeights, Math.min(slugs.length, 8));
 
   const count = Math.max(1, Math.min(100, Number(options.count) || 10));
   const mode = options.mode ?? "mixed";
@@ -221,90 +207,91 @@ export async function getTodayQuiz(options: GenerateOptions = DEFAULT_OPTIONS): 
   const compCount = mode === "comprehensive" ? count : mode === "point" ? 0 : Math.round(count * compRatio);
   const pointCount = count - compCount;
 
-  // 有 EMBEDDING_API_KEY 时：一次向量化全部考点，按语义相似度找跨篇相关考点组
-  let vectors: number[][] | null = null;
-  if (hasEmbedding() && compCount > 0) {
-    try {
-      vectors = await embed(pool.map((p) => p.content));
-    } catch {
-      vectors = null; // 向量服务不可用则自动降级
-    }
-  }
+  // 直接读拆分时缓存的向量，不再每次全量向量化
+  const vectors = hasEmbedding() ? pool.map((p) => p.embedding) : null;
+  const hasVectors = Boolean(vectors && vectors.every((v) => Array.isArray(v) && v.length > 0));
 
+  // 先准备综合题组与 rerank 任务，再并行精排
   const compGroups: KnowledgePoint[][] = [];
+  const rerankTasks: { seed: KnowledgePoint; candidates: KnowledgePoint[] }[] = [];
   for (let i = 0; i < compCount; i++) {
     const seedSlug = pickedSlugs[i % pickedSlugs.length];
     const seedPts = bySlug.get(seedSlug) ?? [];
-    const seed = seedPts[i % seedPts.length];
+    const seed = pickWeighted(seedPts, seedPts.map(pointWeight), 1)[0];
     if (!seed) continue;
     const group: KnowledgePoint[] = [seed];
 
-    if (vectors) {
-      const seedIdx = pool.findIndex((p) => p.slug === seed.slug && p.idx === seed.idx);
-      if (seedIdx >= 0) {
-        // embedding 粗排：先取语义最相近的若干条候选
-        const coarse = pool
-          .map((p, j) => ({ p, score: cosine(vectors![seedIdx], vectors![j]) }))
-          .filter((x) => x.p.slug !== seed.slug)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 8)
-          .map((x) => x.p);
-        let picked = coarse.slice(0, 2);
-        // rerank 精排：对候选按与种子考点的相关性重新排序
-        if (hasRerank() && coarse.length > 0) {
-          try {
-            const indices = await rerank(seed.content, coarse.map((p) => p.content), 2);
-            const refined = indices.map((i) => coarse[i]).filter(Boolean);
-            if (refined.length) picked = refined;
-          } catch {
-            // rerank 不可用时保留 embedding 粗排结果
-          }
-        }
-        group.push(...picked);
-      }
-    }
-    // 向量不可用或结果不足时，降级为从不同笔记各取一条
-    if (group.length < 2) {
+    if (hasVectors && vectors) {
+      const seedIdx = pool.findIndex((p) => p.id === seed.id);
+      const coarse = pool
+        .map((p, j) => ({ p, score: cosine(vectors[seedIdx]!, vectors[j]!) }))
+        .filter((x) => x.p.slug !== seed.slug)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8)
+        .map((x) => x.p);
+      rerankTasks.push({ seed, candidates: coarse });
+    } else {
       for (let j = 1; j < 3; j++) {
         const s = pickedSlugs[(i * 2 + j) % pickedSlugs.length];
         const pts = bySlug.get(s) ?? [];
-        const p = pts[(i + j) % pts.length];
+        const p = pickWeighted(pts, pts.map(pointWeight), 1)[0];
         if (p && p.slug !== seed.slug) group.push(p);
       }
+      compGroups.push(group.slice(0, 3));
     }
-    compGroups.push(group.slice(0, 3));
+  }
+
+  if (rerankTasks.length > 0) {
+    const refined = await Promise.all(
+      rerankTasks.map(async (t) => {
+        if (hasRerank() && t.candidates.length > 0) {
+          try {
+            const indices = await rerank(t.seed.content, t.candidates.map((p) => p.content), 2);
+            const picked = indices.map((i) => t.candidates[i]).filter(Boolean);
+            if (picked.length) return picked;
+          } catch {
+            // rerank 失败则用粗排结果
+          }
+        }
+        return t.candidates.slice(0, 2);
+      })
+    );
+    for (let i = 0; i < rerankTasks.length; i++) {
+      compGroups.push([rerankTasks[i].seed, ...refined[i]].slice(0, 3));
+    }
   }
 
   const pointItems: KnowledgePoint[] = [];
   for (let i = 0; i < pointCount; i++) {
     const slug = pickedSlugs[i % pickedSlugs.length];
     const pts = bySlug.get(slug) ?? [];
-    if (pts.length) pointItems.push(pts[(i * 3) % pts.length]);
+    const picked = pickWeighted(pts, pts.map(pointWeight), 1)[0];
+    if (picked) pointItems.push(picked);
   }
 
-  const quiz: QuizItem[] = [];
+  const knownIds = [...new Set([...compGroups.flat(), ...pointItems].map((p) => p.id))];
+  const batchTasks: Promise<QuizItem[]>[] = [];
   for (let start = 0; start < count; start += 10) {
     const size = Math.min(10, count - start);
-    const batch = await generateBatch({
-      size,
-      compGroups: compGroups.slice(start, start + size),
-      pointItems: pointItems.slice(start, start + size),
-      compCount: Math.max(0, Math.min(size, compCount - start)),
-      startIndex: start,
-      fallbackSlug: pickedSlugs[0] ?? "unknown",
-      knownSlugs: pickedSlugs,
-    });
-    quiz.push(...batch);
+    batchTasks.push(
+      generateBatch({
+        size,
+        compGroups: compGroups.slice(start, start + size),
+        pointItems: pointItems.slice(start, start + size),
+        compCount: Math.max(0, Math.min(size, compCount - start)),
+        startIndex: start,
+        fallbackSlug: pickedSlugs[0] ?? "unknown",
+        knownIds,
+      })
+    );
   }
+  const batches = await Promise.all(batchTasks);
+  const quiz = batches.flat();
 
   const dateId = buildDateId();
   const recordId = `${dateId}-${Date.now().toString(36)}`;
   const noteSlugs = [...new Set(quiz.map((q) => q.noteSlug))];
-  await createPracticeRecord(recordId, dateId, noteSlugs, quiz, {
-    count,
-    mode,
-    compRatio,
-  });
+  await createPracticeRecord(recordId, dateId, noteSlugs, quiz, { count, mode, compRatio });
   await batchInsertAnswers(recordId, quiz);
 
   return { record: await getTodayRecord(), isNew: true };
@@ -321,7 +308,17 @@ export async function submitAndGrade(
 
   await submitAnswers(recordId, userAnswers);
 
-  const quizJson = JSON.stringify(record.quiz.map((q) => ({ index: q.index, noteSlug: q.noteSlug, question: q.question, type: q.type, options: q.options, correctAnswer: q.correctAnswer })));
+  const quizJson = JSON.stringify(
+    record.quiz.map((q) => ({
+      index: q.index,
+      noteSlug: q.noteSlug,
+      knowledgePointIds: q.knowledgePointIds,
+      question: q.question,
+      type: q.type,
+      options: q.options,
+      correctAnswer: q.correctAnswer,
+    }))
+  );
   const answersJson = JSON.stringify(userAnswers);
 
   const raw = await chatCompletion(
@@ -335,7 +332,9 @@ export async function submitAndGrade(
     { temperature: 0.3, responseFormat: "json_object" }
   );
 
-  let parsed: { results: { index: number; isCorrect: boolean; correctAnswer: string; explanation: string; notePosition: string }[] };
+  let parsed: {
+    results: { index: number; isCorrect: boolean; correctAnswer: string; explanation: string; notePosition: string }[];
+  };
   try {
     parsed = JSON.parse(raw) as typeof parsed;
   } catch {
@@ -352,13 +351,23 @@ export async function submitAndGrade(
     noteSlug: record.quiz[i]?.noteSlug ?? "",
     userAnswer: userAnswers.find((a) => a.index === i)?.answer ?? "",
   }));
-  const grading = enrichedResults.map((r) => ({
-    index: r.index,
-    isCorrect: r.isCorrect,
-    explanation: r.explanation,
-  }));
 
-  await gradeAndUpdate(recordId, grading);
+  await gradeAndUpdate(
+    recordId,
+    enrichedResults.map((r) => ({ index: r.index, isCorrect: r.isCorrect, explanation: r.explanation }))
+  );
+
+  // 回填知识点的被考/错误统计
+  for (const r of enrichedResults) {
+    const ids = record.quiz[r.index]?.knowledgePointIds;
+    if (ids && ids.length > 0) {
+      try {
+        await updatePointStats(ids, !r.isCorrect);
+      } catch {
+        // 统计失败不影响判卷结果
+      }
+    }
+  }
 
   return { results: enrichedResults };
 }

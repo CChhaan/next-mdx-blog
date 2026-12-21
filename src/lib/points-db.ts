@@ -5,11 +5,15 @@ import { getDb, ensureSchema } from "@/lib/db";
 export type PointType = "definition" | "mechanism" | "contrast" | "application";
 
 export type KnowledgePoint = {
+  id: string;
   slug: string;
   idx: number;
   content: string;
   type: PointType;
   section: string;
+  embedding: number[] | null;
+  askedCount: number;
+  wrongCount: number;
 };
 
 export type SplitStatus = {
@@ -23,10 +27,34 @@ export type SplitStatus = {
   needsResplit: boolean;
 };
 
-/** 用正文内容算指纹，用于判断笔记是否变过 */
 export function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
+
+function mapPoint(r: Record<string, unknown>): KnowledgePoint {
+  let embedding: number[] | null = null;
+  if (r.embedding) {
+    try {
+      embedding = JSON.parse(String(r.embedding)) as number[];
+    } catch {
+      embedding = null;
+    }
+  }
+  return {
+    id: String(r.point_id ?? `${r.slug}#${r.idx}`),
+    slug: String(r.slug),
+    idx: Number(r.idx),
+    content: String(r.content),
+    type: String(r.type) as PointType,
+    section: r.section == null ? "" : String(r.section),
+    embedding,
+    askedCount: Number(r.asked_count ?? 0),
+    wrongCount: Number(r.wrong_count ?? 0),
+  };
+}
+
+const POINT_COLS =
+  "point_id, slug, idx, content, type, section, embedding, asked_count, wrong_count";
 
 export async function getSplitMeta(slug: string) {
   await ensureSchema();
@@ -43,7 +71,6 @@ export async function getSplitMeta(slug: string) {
   };
 }
 
-/** 列出全部笔记及其拆分状态（含是否需要重拆） */
 export async function listSplitStatus(): Promise<SplitStatus[]> {
   await ensureSchema();
   const rs = await getDb().execute({
@@ -69,51 +96,67 @@ export async function listSplitStatus(): Promise<SplitStatus[]> {
   });
 }
 
-/** 读取全部笔记的考点（出题用） */
 export async function getAllPoints(): Promise<KnowledgePoint[]> {
   await ensureSchema();
   const rs = await getDb().execute({
-    sql: "SELECT slug, idx, content, type, section FROM note_points ORDER BY slug, idx",
+    sql: `SELECT ${POINT_COLS} FROM note_points ORDER BY slug, idx`,
   });
-  return rs.rows.map((r) => ({
-    slug: String(r.slug),
-    idx: Number(r.idx),
-    content: String(r.content),
-    type: String(r.type) as PointType,
-    section: r.section == null ? "" : String(r.section),
-  }));
+  return rs.rows.map((r) => mapPoint(r as Record<string, unknown>));
 }
 
-/** 读取某篇笔记的全部考点 */
 export async function getPoints(slug: string): Promise<KnowledgePoint[]> {
   await ensureSchema();
   const rs = await getDb().execute({
-    sql: "SELECT slug, idx, content, type, section FROM note_points WHERE slug = ? ORDER BY idx",
+    sql: `SELECT ${POINT_COLS} FROM note_points WHERE slug = ? ORDER BY idx`,
     args: [slug],
   });
-  return rs.rows.map((r) => ({
-    slug: String(r.slug),
-    idx: Number(r.idx),
-    content: String(r.content),
-    type: String(r.type) as PointType,
-    section: r.section == null ? "" : String(r.section),
-  }));
+  return rs.rows.map((r) => mapPoint(r as Record<string, unknown>));
 }
 
-/** 覆盖式保存某篇笔记的考点，并更新状态 */
+/** 按知识点 ID 批量读取（题目标注展示用） */
+export async function getPointsByIds(ids: string[]): Promise<KnowledgePoint[]> {
+  await ensureSchema();
+  const out: KnowledgePoint[] = [];
+  for (const id of ids) {
+    const rs = await getDb().execute({
+      sql: `SELECT ${POINT_COLS} FROM note_points WHERE point_id = ? LIMIT 1`,
+      args: [id],
+    });
+    if (rs.rows[0]) out.push(mapPoint(rs.rows[0] as Record<string, unknown>));
+  }
+  return out;
+}
+
+/** 保存考点（可带预计算向量），重拆时按 idx 继承旧的考/错统计 */
 export async function savePoints(
   slug: string,
   points: { content: string; type: string; section: string }[],
-  sourceHash: string
+  sourceHash: string,
+  embeddings?: number[][]
 ): Promise<void> {
   await ensureSchema();
   const db = getDb();
+  const oldRs = await db.execute({
+    sql: "SELECT idx, asked_count, wrong_count FROM note_points WHERE slug = ?",
+    args: [slug],
+  });
+  const oldStats = new Map(
+    oldRs.rows.map((r) => [
+      Number(r.idx),
+      { asked: Number(r.asked_count ?? 0), wrong: Number(r.wrong_count ?? 0) },
+    ])
+  );
+
   await db.execute({ sql: "DELETE FROM note_points WHERE slug = ?", args: [slug] });
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
+    const prev = oldStats.get(i) ?? { asked: 0, wrong: 0 };
+    const embedding = embeddings?.[i] ? JSON.stringify(embeddings[i]) : null;
     await db.execute({
-      sql: "INSERT INTO note_points (slug, idx, content, type, section) VALUES (?, ?, ?, ?, ?)",
-      args: [slug, i, String(p.content), String(p.type), String(p.section ?? "")],
+      sql: `INSERT INTO note_points
+            (slug, idx, point_id, content, type, section, embedding, asked_count, wrong_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [slug, i, `${slug}#${i}`, p.content, p.type, p.section ?? "", embedding, prev.asked, prev.wrong],
     });
   }
   await db.execute({
@@ -125,4 +168,18 @@ export async function savePoints(
             split_at = datetime('now')`,
     args: [slug, sourceHash, points.length],
   });
+}
+
+/** 判卷后更新知识点的被考次数与错误次数 */
+export async function updatePointStats(ids: string[], wrong: boolean): Promise<void> {
+  await ensureSchema();
+  const db = getDb();
+  for (const id of ids) {
+    await db.execute({
+      sql: `UPDATE note_points
+            SET asked_count = asked_count + 1, wrong_count = wrong_count + ?
+            WHERE point_id = ?`,
+      args: [wrong ? 1 : 0, id],
+    });
+  }
 }

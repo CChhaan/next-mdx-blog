@@ -1,6 +1,7 @@
 import "server-only";
 import { getPostRow } from "@/lib/db";
 import { chatCompletion } from "@/lib/ai/client";
+import { hasEmbedding, embed } from "@/lib/ai/embedding";
 import { hashContent, getSplitMeta, savePoints } from "@/lib/points-db";
 
 const SPLIT_SYSTEM = `你是一位教材编写专家。请把给定的学习笔记逐条拆分成"可直接用于出题的独立考点"。
@@ -61,7 +62,16 @@ export async function splitNote(slug: string, force = false): Promise<SplitResul
     const points = parsePoints(raw);
     if (points.length === 0) return { ok: false, slug, error: "未拆出任何考点" };
 
-    await savePoints(slug, points, hash);
+    // 拆分时顺手把向量算好存库，出题时直接读取，避免每次全量向量化
+    let vectors: number[][] | undefined;
+    if (hasEmbedding()) {
+      try {
+        vectors = await embed(points.map((p) => p.content));
+      } catch {
+        vectors = undefined; // 向量服务不可用不影响拆分本身
+      }
+    }
+    await savePoints(slug, points, hash, vectors);
     return { ok: true, slug, count: points.length, skipped: false };
   } catch (e) {
     return { ok: false, slug, error: e instanceof Error ? e.message : "拆分失败" };

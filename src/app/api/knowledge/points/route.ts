@@ -14,7 +14,8 @@ export async function GET(req: NextRequest) {
   }
   try {
     const points = await getPoints(slug);
-    return NextResponse.json({ ok: true, data: { points } });
+    const clean = points.map(({ embedding: _embedding, ...p }) => p);
+    return NextResponse.json({ ok: true, data: { points: clean } });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "读取考点失败";
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });

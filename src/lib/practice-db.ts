@@ -9,6 +9,7 @@ export type QuizItem = {
   options?: string[];
   correctAnswer: string;
   kind?: "comprehensive" | "point";
+  knowledgePointIds?: string[];
 };
 
 export type PracticeOptions = {

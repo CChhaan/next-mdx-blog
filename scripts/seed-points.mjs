@@ -47,7 +47,15 @@ await remote.executeMultiple(`
   );
 `);
 
-const pts = await local.execute("SELECT slug, idx, content, type, section FROM note_points");
+// 兼容旧表：补上向量与统计列
+const colsRs = await remote.execute("PRAGMA table_info(note_points)");
+const cols = new Set(colsRs.rows.map((r) => String(r.name)));
+if (!cols.has("point_id")) await remote.execute("ALTER TABLE note_points ADD COLUMN point_id TEXT");
+if (!cols.has("embedding")) await remote.execute("ALTER TABLE note_points ADD COLUMN embedding TEXT");
+if (!cols.has("asked_count")) await remote.execute("ALTER TABLE note_points ADD COLUMN asked_count INTEGER DEFAULT 0");
+if (!cols.has("wrong_count")) await remote.execute("ALTER TABLE note_points ADD COLUMN wrong_count INTEGER DEFAULT 0");
+
+const pts = await local.execute("SELECT slug, idx, point_id, content, type, section, embedding, asked_count, wrong_count FROM note_points");
 const metas = await local.execute("SELECT slug, source_hash, point_count, split_at FROM note_point_meta");
 
 await remote.execute("DELETE FROM note_points");
@@ -55,8 +63,21 @@ await remote.execute("DELETE FROM note_point_meta");
 
 for (const r of pts.rows) {
   await remote.execute({
-    sql: "INSERT INTO note_points (slug, idx, content, type, section, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    args: [r.slug, r.idx, r.content, r.type, r.section, r.created_at ?? new Date().toISOString()],
+    sql: `INSERT INTO note_points
+          (slug, idx, point_id, content, type, section, embedding, asked_count, wrong_count, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      r.slug,
+      r.idx,
+      r.point_id ?? `${r.slug}#${r.idx}`,
+      r.content,
+      r.type,
+      r.section,
+      r.embedding ?? null,
+      r.asked_count ?? 0,
+      r.wrong_count ?? 0,
+      r.created_at ?? new Date().toISOString(),
+    ],
   });
 }
 for (const r of metas.rows) {

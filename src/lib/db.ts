@@ -23,6 +23,18 @@ export function getDb(): Client {
 
 let schemaReady: Promise<void> | null = null;
 
+/** 给已有的 note_points 表补列（旧库迁移，幂等） */
+async function migratePointsSchema(): Promise<void> {
+  const db = getDb();
+  const rs = await db.execute("PRAGMA table_info(note_points)");
+  const cols = new Set(rs.rows.map((r) => String(r.name)));
+  if (!cols.has("point_id")) await db.execute("ALTER TABLE note_points ADD COLUMN point_id TEXT");
+  if (!cols.has("embedding")) await db.execute("ALTER TABLE note_points ADD COLUMN embedding TEXT");
+  if (!cols.has("asked_count")) await db.execute("ALTER TABLE note_points ADD COLUMN asked_count INTEGER DEFAULT 0");
+  if (!cols.has("wrong_count")) await db.execute("ALTER TABLE note_points ADD COLUMN wrong_count INTEGER DEFAULT 0");
+  await db.execute("UPDATE note_points SET point_id = slug || '#' || idx WHERE point_id IS NULL OR point_id = ''");
+}
+
 /** 建表（幂等，进程内只执行一次） */
 export function ensureSchema(): Promise<void> {
   if (!schemaReady) {
@@ -105,7 +117,7 @@ export function ensureSchema(): Promise<void> {
         );
         `
       )
-      .then(() => undefined);
+      .then(() => migratePointsSchema());
   }
   return schemaReady;
 }

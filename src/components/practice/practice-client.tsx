@@ -35,6 +35,17 @@ type QuizItem = {
   correctAnswer: string;
   difficulty?: string;
   kind?: "comprehensive" | "point";
+  knowledgePointIds?: string[];
+};
+
+type KnowledgePoint = {
+  id: string;
+  slug: string;
+  content: string;
+  type: string;
+  section: string;
+  askedCount: number;
+  wrongCount: number;
 };
 
 type AnswerInfo = {
@@ -90,6 +101,20 @@ export function PracticeClient({ record, initialAnswers }: Props) {
   const [mode, setMode] = useState<"comprehensive" | "point" | "mixed">("mixed");
   const [compRatio, setCompRatio] = useState(50);
   const [messageApi, contextHolder] = message.useMessage();
+  const [pointMap, setPointMap] = useState<Record<string, KnowledgePoint>>({});
+
+  useEffect(() => {
+    const ids = [...new Set(quiz.flatMap((q) => q.knowledgePointIds ?? []))];
+    if (ids.length === 0) return;
+    fetch(`/api/knowledge/points-by-ids?ids=${encodeURIComponent(ids.join(","))}`)
+      .then((r) => r.json())
+      .then((json: { ok: boolean; data?: { points: KnowledgePoint[] } }) => {
+        if (json.ok && json.data) {
+          setPointMap(Object.fromEntries(json.data.points.map((p) => [p.id, p])));
+        }
+      })
+      .catch(() => {});
+  }, [quiz]);
 
   useEffect(() => {
     fetch(`/api/practice/history?page=${historyPage}&pageSize=10`)
@@ -289,6 +314,48 @@ export function PracticeClient({ record, initialAnswers }: Props) {
                   {q.difficulty && <Tag color={q.difficulty === "hard" ? "red" : q.difficulty === "medium" ? "orange" : "green"}>{DIFF_LABELS[q.difficulty] ?? q.difficulty}</Tag>}
                 </Space>
                 <Paragraph className="!mb-3">{q.question}</Paragraph>
+                {q.knowledgePointIds && q.knowledgePointIds.length > 0 && (() => {
+                  const pts = q.knowledgePointIds
+                    .map((id) => pointMap[id])
+                    .filter(Boolean) as KnowledgePoint[];
+                  const crossCount = new Set(pts.map((p) => p.slug)).size;
+                  return (
+                    <Collapse
+                      ghost
+                      size="small"
+                      className="mb-3"
+                      items={[{
+                        key: "source",
+                        label: (
+                          <Text type="secondary" className="text-xs">
+                            来源知识点 {q.knowledgePointIds.length} 个
+                            {crossCount > 1 ? ` · 跨 ${crossCount} 篇笔记` : ""}
+                          </Text>
+                        ),
+                        children: (
+                          <Space direction="vertical" size={4} className="w-full">
+                            {pts.map((p) => (
+                              <div key={p.id} className="rounded border border-border px-2 py-1.5 text-xs">
+                                <Space wrap>
+                                  <Text strong>{p.content.slice(0, 46)}</Text>
+                                  {pts.length > 1 && crossCount > 1 && (
+                                    <Tag color="green">跨笔记</Tag>
+                                  )}
+                                </Space>
+                                <div className="text-muted-foreground">
+                                  {p.slug}{p.section ? ` / ${p.section}` : ""}
+                                </div>
+                                <div className="text-muted-foreground">
+                                  考过 {p.askedCount} 次 · 错 {p.wrongCount} 次
+                                </div>
+                              </div>
+                            ))}
+                          </Space>
+                        ),
+                      }]}
+                    />
+                  );
+                })()}
                 {q.type === "choice" && q.options && (
                   <Radio.Group
                     value={answers[q.index]}
