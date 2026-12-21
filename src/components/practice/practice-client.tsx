@@ -321,16 +321,19 @@ export function PracticeClient({ record, initialAnswers }: Props) {
                   const crossCount = new Set(pts.map((p) => p.slug)).size;
                   return (
                     <Collapse
-                      ghost
+                      defaultActiveKey={[]}
                       size="small"
                       className="mb-3"
                       items={[{
                         key: "source",
                         label: (
-                          <Text type="secondary" className="text-xs">
-                            来源知识点 {q.knowledgePointIds.length} 个
-                            {crossCount > 1 ? ` · 跨 ${crossCount} 篇笔记` : ""}
-                          </Text>
+                          <Space size={4} wrap>
+                            <Text type="secondary" className="text-xs">
+                              ▸ 来源知识点 {q.knowledgePointIds.length} 个
+                              {crossCount > 1 ? ` · 跨 ${crossCount} 篇笔记` : ""}
+                            </Text>
+                            <Text type="secondary" className="text-xs opacity-60">（点击展开）</Text>
+                          </Space>
                         ),
                         children: (
                           <Space direction="vertical" size={4} className="w-full">
@@ -343,7 +346,14 @@ export function PracticeClient({ record, initialAnswers }: Props) {
                                   )}
                                 </Space>
                                 <div className="text-muted-foreground">
-                                  {p.slug}{p.section ? ` / ${p.section}` : ""}
+                                  <Link
+                                    href={`/notes/${encodeSegment(p.slug)}`}
+                                    target="_blank"
+                                    className="text-primary hover:underline"
+                                  >
+                                    {p.slug}
+                                  </Link>
+                                  {p.section ? ` / ${p.section}` : ""}
                                 </div>
                                 <div className="text-muted-foreground">
                                   考过 {p.askedCount} 次 · 错 {p.wrongCount} 次
